@@ -196,6 +196,11 @@ const getStepTradeType = (step: PlaylistTradeStep): string => {
     if (step.source === 'laxprime') {
         if (step.laxprimeConfig?.adaptiveSwitch?.enabled) {
             if (step.laxprimeConfig.adaptiveSwitch.enabled && step.laxprimeConfig.adaptiveSwitch.virtualSwitcher?.enabled) {
+                const isWinningSide = step.laxprimeConfig.adaptiveSwitch.virtualSwitcher.evalWinningSide?.enabled;
+                const isScalp = step.laxprimeConfig.adaptiveSwitch.virtualSwitcher.scalpMode?.enabled;
+                if (isWinningSide && isScalp) return 'V-Switch (Winning + Scalp)';
+                if (isWinningSide) return 'V-Switch (Winning Side)';
+                if (isScalp) return 'V-Switch (Scalp)';
                 return 'V-Switcher';
             }
             return step.laxprimeConfig.adaptiveSwitch.mode === 'adaptive' ? 'Adaptive' : step.laxprimeConfig.adaptiveSwitch.mode === 'manual' ? 'Manual' : 'Switcher';

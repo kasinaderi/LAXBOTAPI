@@ -221,6 +221,18 @@ interface DerivState {
         rThreshold: number;
         rTriggerMode: 'consec' | 'total';
         rTriggerType: 'wins' | 'losses';
+        // Scalp Mode for normal virtual system
+        scalpMode?: {
+            enabled: boolean;
+            maxRealWins: number;
+            maxRealLosses: number;
+            onLossAfterWin?: 'recover_1win' | 'exit_immediate';
+        };
+        // Scalp runtime state for normal virtual system
+        _scalpFirstTrade?: 'win' | 'loss' | null;
+        _scalpRealWins?: number;
+        _scalpRealLosses?: number;
+        _scalpRecovering?: boolean;
 
         // Trackers
         virtualWins: number;

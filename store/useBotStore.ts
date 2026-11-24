@@ -175,19 +175,38 @@ export interface VirtualSwitcherTestContract {
   ticks: number;
 }
 
+export interface VirtualSwitcherEvalWinningSide {
+  enabled: boolean;
+  sampleTrades: number; // e.g. 10
+  ticks?: number;       // execution ticks for virtual sample and winning trade (default 1)
+}
+
+export interface ScalpModeConfig {
+  enabled: boolean;
+  maxRealWins: number;   // Max consecutive real wins before returning to virtual (default 1)
+  maxRealLosses: number; // Max losses before returning to virtual (default 1)
+  onLossAfterWin?: 'recover_1win' | 'exit_immediate'; // 'recover_1win': continue until 1 win recovery then virtual. 'exit_immediate': return right on loss.
+}
+
 export interface VirtualSwitcherConfig {
   enabled: boolean;
   virtualContract: VirtualSwitcherTestContract; // what contract to simulate while in virtual mode
-  onVirtualWins: VirtualSwitcherRule;           // what to trade in real after N virtual wins
-  onVirtualLosses: VirtualSwitcherRule;         // what to trade in real after N virtual losses
+  onVirtualWins: VirtualSwitcherRule;           // what to trade in real after N virtual wins (Side A)
+  onVirtualLosses: VirtualSwitcherRule;         // what to trade in real after N virtual losses (Side B)
   returnToVirtual: VirtualSwitcherReturnRule;   // switch back to virtual after N real wins/losses/trades
   gateB?: VirtualSwitcherGateBRule;             // optional second-stage virtual gate before switching to real
+  evalWinningSide?: VirtualSwitcherEvalWinningSide; // auto-switch depending on winning side in set trade amount
+  scalpMode?: ScalpModeConfig;                  // scalp mode: smart return-to-virtual after each real session
   // Runtime counters & state (reset on bot start)
   _phase?: 'virtual' | 'gate_b' | 'real';
   _consecWins?: number;
   _consecLosses?: number;
   _totalWins?: number;
   _totalLosses?: number;
+  _evalSampleTrades?: number;   // count of trades completed in current sample (0..sampleTrades)
+  _evalWinsA?: number;          // wins for Side A in current sample
+  _evalWinsB?: number;          // wins for Side B in current sample
+  _evalFirstWinSide?: 'A' | 'B' | null; // first side to score a win in this sample (tie-breaker)
   _gateBConsecWins?: number;
   _gateBConsecLosses?: number;
   _gateBTotalWins?: number;
@@ -201,6 +220,11 @@ export interface VirtualSwitcherConfig {
   _activeRule?: 'wins' | 'losses' | null;
   _activeContract?: { contractType: string; barrier?: number; ticks: number; market?: string } | null;
   _originalMarkets?: string[];
+  // Scalp mode runtime state
+  _scalpFirstTrade?: 'win' | 'loss' | null;
+  _scalpRealWins?: number;
+  _scalpRealLosses?: number;
+  _scalpRecovering?: boolean;
 }
 
 export interface ManualContractItem {
@@ -413,6 +437,39 @@ export function checkIsOpposite(contractType: string, prediction: number, digit:
     case 'PUT':
     case 'RUNLOW':    return quote > prevQuote;  // after FALL → wait for a RISE tick
     default:           return false;
+  }
+}
+
+export function evaluateContractWin(
+  contractType: string,
+  barrier: number | undefined,
+  exitDigit: number,
+  entryPrice?: number,
+  exitPrice?: number
+): boolean {
+  const norm = normalizeContractType(contractType);
+  const bar = barrier !== undefined ? Number(barrier) : 4;
+  switch (norm) {
+    case 'DIGITEVEN':
+      return exitDigit % 2 === 0;
+    case 'DIGITODD':
+      return exitDigit % 2 !== 0;
+    case 'DIGITOVER':
+      return exitDigit > bar;
+    case 'DIGITUNDER':
+      return exitDigit < bar;
+    case 'DIGITMATCH':
+      return exitDigit === bar;
+    case 'DIGITDIFF':
+      return exitDigit !== bar;
+    case 'CALL':
+    case 'RUNHIGH':
+      return (exitPrice !== undefined && entryPrice !== undefined) ? exitPrice > entryPrice : false;
+    case 'PUT':
+    case 'RUNLOW':
+      return (exitPrice !== undefined && entryPrice !== undefined) ? exitPrice < entryPrice : false;
+    default:
+      return exitDigit % 2 === 0;
   }
 }
 
@@ -1094,7 +1151,12 @@ const eng = {
 // Single onTick subscription handle — registered once, lives forever
 let _onTickUnsub: (() => void) | null = null;
 
-function processVirtualSwitcherResult(isWin: boolean, get: () => any, set: (state: any) => void) {
+function processVirtualSwitcherResult(
+  isWin: boolean,
+  get: () => any,
+  set: (state: any) => void,
+  tradeOutcome?: { exitDigit?: number; exitPrice?: number; entryPrice?: number }
+) {
   const state = get();
   const aSw = state.adaptiveSwitch;
   if (!aSw?.virtualSwitcher?.enabled) return;
@@ -1116,6 +1178,173 @@ function processVirtualSwitcherResult(isWin: boolean, get: () => any, set: (stat
     consecW = 0;
     consecL++;
     totalL++;
+  }
+
+  // ── WINNING SIDE AUTO-SWITCH (SAMPLE EVALUATION) ──
+  if (vs.evalWinningSide?.enabled) {
+    const sampleTarget = Math.max(1, Number(vs.evalWinningSide.sampleTrades) || 10);
+    const curSample = (vs._evalSampleTrades || 0) + 1;
+    let winsA = vs._evalWinsA || 0;
+    let winsB = vs._evalWinsB || 0;
+    let firstWinSide = vs._evalFirstWinSide || null;
+
+    const lastQuote = useDerivStore.getState().lastTick?.quote;
+    const fallbackDigit = lastQuote !== undefined ? Number(String(lastQuote).slice(-1)) || 0 : 0;
+    const exitDigit = tradeOutcome?.exitDigit !== undefined ? tradeOutcome.exitDigit : fallbackDigit;
+    const entryPrice = tradeOutcome?.entryPrice;
+    const exitPrice = tradeOutcome?.exitPrice;
+
+    const typeA = vs.onVirtualWins?.contractType || 'DIGITUNDER';
+    const barA = vs.onVirtualWins?.barrier;
+    const typeB = vs.onVirtualLosses?.contractType || 'DIGITOVER';
+    const barB = vs.onVirtualLosses?.barrier;
+
+    const sideAWin = evaluateContractWin(typeA, barA, exitDigit, entryPrice, exitPrice);
+    const sideBWin = evaluateContractWin(typeB, barB, exitDigit, entryPrice, exitPrice);
+
+    if (sideAWin) {
+      winsA++;
+      if (!firstWinSide) firstWinSide = 'A';
+    }
+    if (sideBWin) {
+      winsB++;
+      if (!firstWinSide) firstWinSide = 'B';
+    }
+
+    const labelA = TRADE_OPTIONS.find(o => o.value === typeA)?.label || typeA;
+    const labelB = TRADE_OPTIONS.find(o => o.value === typeB)?.label || typeB;
+    const barTextA = barA !== undefined && needsBarrier(typeA) ? ` ${barA}` : '';
+    const barTextB = barB !== undefined && needsBarrier(typeB) ? ` ${barB}` : '';
+
+    if (curSample >= sampleTarget) {
+      // Sample finished! Select winner
+      let winner: 'A' | 'B';
+      let isDraw = false;
+      if (winsA > winsB) {
+        winner = 'A';
+      } else if (winsB > winsA) {
+        winner = 'B';
+      } else {
+        // Draw: side that had the first win wins
+        winner = firstWinSide || 'A';
+        isDraw = true;
+      }
+
+      const triggeredRule: 'wins' | 'losses' = winner === 'A' ? 'wins' : 'losses';
+      const winningRule = winner === 'A' ? vs.onVirtualWins : vs.onVirtualLosses;
+      const winningLabel = winner === 'A' ? `${labelA}${barTextA}` : `${labelB}${barTextB}`;
+      const normType = normalizeContractType(winningRule?.contractType || (winner === 'A' ? 'DIGITUNDER' : 'DIGITOVER'));
+      const activeContract = {
+        contractType: normType,
+        barrier: needsBarrier(normType) ? (winningRule?.barrier ?? (winner === 'A' ? 4 : 5)) : undefined,
+        ticks: Math.max(1, vs.evalWinningSide?.ticks || winningRule?.ticks || 1),
+        market: winningRule?.market,
+      };
+      const newMarket = winningRule?.market ? [winningRule.market] : state.selectedMarkets;
+      const gateBEnabled = Boolean(vs.gateB?.enabled);
+
+      const winSummary = `${winningLabel} (${winner === 'A' ? winsA : winsB} vs ${winner === 'A' ? winsB : winsA} wins in ${sampleTarget} sample trades${isDraw ? ' [Draw broken by first win]' : ''})`;
+
+      if (gateBEnabled) {
+        const msg = `🏆 Winning Side Selected: ${winSummary}! Gate B active — testing virtually before REAL.`;
+        get().addJournal('switcher', 'Winning Side → Gate B', msg);
+        set({
+          botStatusMsg: msg,
+          adaptiveSwitch: {
+            ...aSw,
+            virtualSwitcher: {
+              ...vs,
+              _phase: 'gate_b',
+              _activeRule: triggeredRule,
+              _activeContract: activeContract,
+              _originalMarkets: (vs._originalMarkets && vs._originalMarkets.length > 0) ? vs._originalMarkets : [...state.selectedMarkets],
+              _consecWins: 0,
+              _consecLosses: 0,
+              _totalWins: totalW,
+              _totalLosses: totalL,
+              _evalSampleTrades: 0,
+              _evalWinsA: 0,
+              _evalWinsB: 0,
+              _evalFirstWinSide: null,
+              _gateBConsecWins: 0,
+              _gateBConsecLosses: 0,
+              _gateBTotalWins: 0,
+              _gateBTotalLosses: 0,
+              _gateBTotalTrades: 0,
+            },
+          },
+          selectedMarkets: newMarket,
+        });
+      } else {
+        useDerivStore.getState().setVirtualSettings({
+          isVirtualMode: false,
+          startVirtualToReal: false,
+          startRealToVirtual: false,
+          isDoubleVirtual: false,
+        });
+        const msg = `⚡ Winning Side Selected: ${winSummary}! Switched to REAL (${winningLabel})${activeContract.market ? ` on ${activeContract.market}` : ''}.`;
+        get().addJournal('switcher', 'Winning Side → REAL', msg);
+        set({
+          botStatusMsg: msg,
+          adaptiveSwitch: {
+            ...aSw,
+            enabled: true,
+            virtualSwitcher: {
+              ...vs,
+              returnToVirtual: {
+                triggerType: (vs.returnToVirtual?.triggerType || 'wins') as 'wins' | 'losses' | 'trades',
+                mode: (vs.returnToVirtual?.mode || 'consec') as 'consec' | 'total',
+                threshold: Math.max(1, Number(vs.returnToVirtual?.threshold) || 3),
+              },
+              _phase: 'real',
+              _activeRule: triggeredRule,
+              _activeContract: activeContract,
+              _originalMarkets: (vs._originalMarkets && vs._originalMarkets.length > 0) ? vs._originalMarkets : [...state.selectedMarkets],
+              _consecWins: 0,
+              _consecLosses: 0,
+              _totalWins: totalW,
+              _totalLosses: totalL,
+              _evalSampleTrades: 0,
+              _evalWinsA: 0,
+              _evalWinsB: 0,
+              _evalFirstWinSide: null,
+              _rConsecWins: 0,
+              _rConsecLosses: 0,
+              _rTotalWins: 0,
+              _rTotalLosses: 0,
+              _rTotalTrades: 0,
+              _scalpFirstTrade: null,
+              _scalpRealWins: 0,
+              _scalpRealLosses: 0,
+              _scalpRecovering: false,
+            },
+          },
+          selectedMarkets: newMarket,
+        });
+      }
+    } else {
+      // Sample still in progress
+      const statusMsg = `🧪 Evaluating Winning Side (${curSample}/${sampleTarget}): ${labelA}${barTextA} [${winsA}W] vs ${labelB}${barTextB} [${winsB}W]`;
+      set({
+        botStatusMsg: statusMsg,
+        adaptiveSwitch: {
+          ...aSw,
+          virtualSwitcher: {
+            ...vs,
+            _phase: 'virtual',
+            _consecWins: consecW,
+            _consecLosses: consecL,
+            _totalWins: totalW,
+            _totalLosses: totalL,
+            _evalSampleTrades: curSample,
+            _evalWinsA: winsA,
+            _evalWinsB: winsB,
+            _evalFirstWinSide: firstWinSide,
+          },
+        },
+      });
+    }
+    return;
   }
 
   const winRule = vs.onVirtualWins;
@@ -1222,6 +1451,10 @@ function processVirtualSwitcherResult(isWin: boolean, get: () => any, set: (stat
             _rTotalWins: 0,
             _rTotalLosses: 0,
             _rTotalTrades: 0,
+            _scalpFirstTrade: null,
+            _scalpRealWins: 0,
+            _scalpRealLosses: 0,
+            _scalpRecovering: false,
           },
         },
         selectedMarkets: newMarket,
@@ -1319,6 +1552,10 @@ function processGateBResult(isWin: boolean, get: () => any, set: (state: any) =>
           _gateBTotalWins: 0,
           _gateBTotalLosses: 0,
           _gateBTotalTrades: 0,
+          _scalpFirstTrade: null,
+          _scalpRealWins: 0,
+          _scalpRealLosses: 0,
+          _scalpRecovering: false,
         },
       },
     });
@@ -1579,6 +1816,136 @@ function processVirtualSwitcherRealResult(isWin: boolean, get: () => any, set: (
     rTotalL++;
   }
 
+  // ── SCALP MODE LOGIC ────────────────────────────────────────────────────────
+  // When Scalp Mode is ON, it overrides the normal return-to-virtual logic.
+  if (vs.scalpMode?.enabled) {
+    const maxWins = Math.max(1, Number(vs.scalpMode.maxRealWins) || 1);
+    const maxLosses = Math.max(1, Number(vs.scalpMode.maxRealLosses) || 1);
+    const onLossAfterWin = vs.scalpMode.onLossAfterWin || 'recover_1win';
+
+    // Track first real trade result and recovery state
+    const firstTrade = vs._scalpFirstTrade ?? null;
+    const newFirstTrade: 'win' | 'loss' = firstTrade !== null ? firstTrade : (isWin ? 'win' : 'loss');
+    const newScalpWins = (vs._scalpRealWins || 0) + (isWin ? 1 : 0);
+    const newScalpLosses = (vs._scalpRealLosses || 0) + (isWin ? 0 : 1);
+    const wasRecovering = Boolean(vs._scalpRecovering);
+    let newRecovering = wasRecovering;
+
+    let shouldScalpReturn = false;
+    let scalpReason = '';
+
+    if (newFirstTrade === 'loss') {
+      // Started with LOSS: wait for any 1 win then switch back (or hit max losses)
+      if (isWin) {
+        shouldScalpReturn = true;
+        scalpReason = '1 win recovery after loss-start';
+      } else if (newScalpLosses >= maxLosses) {
+        shouldScalpReturn = true;
+        scalpReason = `${maxLosses} max losses reached`;
+      }
+    } else {
+      // Started with WIN:
+      if (isWin) {
+        if (wasRecovering) {
+          // We had an intermediate loss and now got 1 win to recover!
+          shouldScalpReturn = true;
+          scalpReason = '1 win recovery after loss';
+        } else if (newScalpWins >= maxWins) {
+          shouldScalpReturn = true;
+          scalpReason = `${maxWins} max wins reached`;
+        }
+      } else {
+        // A loss occurred after a win
+        if (onLossAfterWin === 'exit_immediate') {
+          shouldScalpReturn = true;
+          scalpReason = 'loss after win-start (immediate exit)';
+        } else {
+          // 'recover_1win' (default): wait for 1 win to recover loss
+          if (newScalpLosses >= maxLosses) {
+            shouldScalpReturn = true;
+            scalpReason = `${maxLosses} max losses reached`;
+          } else {
+            newRecovering = true;
+            // Do NOT return yet: continue in real mode to recover via martingale/1-win
+          }
+        }
+      }
+    }
+
+    if (shouldScalpReturn) {
+      // ⚡ SCALP: Return to Virtual
+      useDerivStore.getState().setVirtualSettings({
+        isVirtualMode: true,
+        startVirtualToReal: false,
+        startRealToVirtual: false,
+        isDoubleVirtual: false,
+      });
+      const originalMarkets = (vs._originalMarkets && vs._originalMarkets.length > 0) ? vs._originalMarkets : state.selectedMarkets;
+      const vc = vs.virtualContract || { contractType: 'DIGITEVEN', ticks: 1 };
+      const virtContract = normalizeContractType(vc.contractType || (vc as any).type || 'DIGITEVEN');
+      const virtLabel = TRADE_OPTIONS.find(o => o.value === virtContract)?.label || virtContract;
+      const scalpMsg = `⚡ SCALP MODE: ${scalpReason} — Returned to VIRTUAL (${virtLabel}).`;
+      get().addJournal('switcher', 'Scalp → Virtual', scalpMsg);
+      set({
+        selectedMarkets: originalMarkets,
+        botStatusMsg: scalpMsg,
+        adaptiveSwitch: {
+          ...aSw,
+          enabled: true,
+          virtualSwitcher: {
+            ...vs,
+            _phase: 'virtual',
+            _activeRule: null,
+            _activeContract: null,
+            _consecWins: 0,
+            _consecLosses: 0,
+            _totalWins: 0,
+            _totalLosses: 0,
+            _evalSampleTrades: 0,
+            _evalWinsA: 0,
+            _evalWinsB: 0,
+            _evalFirstWinSide: null,
+            _gateBConsecWins: 0,
+            _gateBConsecLosses: 0,
+            _gateBTotalWins: 0,
+            _gateBTotalLosses: 0,
+            _gateBTotalTrades: 0,
+            _rConsecWins: 0,
+            _rConsecLosses: 0,
+            _rTotalWins: 0,
+            _rTotalLosses: 0,
+            _rTotalTrades: 0,
+            _scalpFirstTrade: null,
+            _scalpRealWins: 0,
+            _scalpRealLosses: 0,
+            _scalpRecovering: false,
+          },
+        },
+      });
+    } else {
+      // Still in real, update scalp counters
+      set({
+        adaptiveSwitch: {
+          ...aSw,
+          virtualSwitcher: {
+            ...vs,
+            _rConsecWins: rConsecW,
+            _rConsecLosses: rConsecL,
+            _rTotalWins: rTotalW,
+            _rTotalLosses: rTotalL,
+            _rTotalTrades: rTotalTrades,
+            _scalpFirstTrade: newFirstTrade,
+            _scalpRealWins: newScalpWins,
+            _scalpRealLosses: newScalpLosses,
+            _scalpRecovering: newRecovering,
+          },
+        },
+      });
+    }
+    return; // Skip normal return-to-virtual logic
+  }
+  // ── END SCALP MODE ──────────────────────────────────────────────────────────
+
   const rawRule = vs.returnToVirtual;
   const retRule = {
     triggerType: (rawRule?.triggerType || 'wins') as 'wins' | 'losses' | 'trades',
@@ -1624,6 +1991,10 @@ function processVirtualSwitcherRealResult(isWin: boolean, get: () => any, set: (
           _consecLosses: 0,
           _totalWins: 0,
           _totalLosses: 0,
+          _evalSampleTrades: 0,
+          _evalWinsA: 0,
+          _evalWinsB: 0,
+          _evalFirstWinSide: null,
           _gateBConsecWins: 0,
           _gateBConsecLosses: 0,
           _gateBTotalWins: 0,
@@ -1634,6 +2005,10 @@ function processVirtualSwitcherRealResult(isWin: boolean, get: () => any, set: (
           _rTotalWins: 0,
           _rTotalLosses: 0,
           _rTotalTrades: 0,
+          _scalpFirstTrade: null,
+          _scalpRealWins: 0,
+          _scalpRealLosses: 0,
+          _scalpRecovering: false,
         },
       },
     });
@@ -2141,6 +2516,10 @@ export const useBotStore = create<BotStoreState>()(
                 _consecLosses: 0,
                 _totalWins: 0,
                 _totalLosses: 0,
+                _evalSampleTrades: 0,
+                _evalWinsA: 0,
+                _evalWinsB: 0,
+                _evalFirstWinSide: null,
                 _gateBConsecWins: 0,
                 _gateBConsecLosses: 0,
                 _gateBTotalWins: 0,
@@ -2154,6 +2533,10 @@ export const useBotStore = create<BotStoreState>()(
                 _activeRule: null,
                 _activeContract: null,
                 _originalMarkets: undefined,
+                _scalpFirstTrade: null,
+                _scalpRealWins: 0,
+                _scalpRealLosses: 0,
+                _scalpRecovering: false,
               },
             },
           });
@@ -2586,7 +2969,13 @@ export const useBotStore = create<BotStoreState>()(
           const isRoundWinB = isDualRoundPush || roundWon >= roundLost;
           const curPhaseB = get().adaptiveSwitch?.virtualSwitcher?._phase || 'virtual';
           if (curPhaseB === 'virtual') {
-            processVirtualSwitcherResult(isRoundWinB, get, set);
+            const firstRc = roundContracts[0];
+            const tradeOutcome = firstRc ? {
+              exitDigit: firstRc.exitDigit,
+              exitPrice: firstRc.exitPrice,
+              entryPrice: firstRc.entryPrice,
+            } : undefined;
+            processVirtualSwitcherResult(isRoundWinB, get, set, tradeOutcome);
           } else if (curPhaseB === 'gate_b') {
             processGateBResult(isRoundWinB, get, set);
           }
@@ -2811,7 +3200,12 @@ export const useBotStore = create<BotStoreState>()(
           if (!rt.roundId) {
             const curPhase = get().adaptiveSwitch?.virtualSwitcher?._phase || 'virtual';
             if (curPhase === 'virtual') {
-              processVirtualSwitcherResult(rt.isWin, get, set);
+              const tradeOutcome = {
+                exitDigit: rt.exitDigit,
+                exitPrice: rt.exitPrice,
+                entryPrice: rt.entryPrice,
+              };
+              processVirtualSwitcherResult(rt.isWin, get, set, tradeOutcome);
             } else if (curPhase === 'gate_b') {
               processGateBResult(rt.isWin, get, set);
             }
@@ -3585,18 +3979,34 @@ export const useBotStore = create<BotStoreState>()(
             if (isVirtual && vs._phase !== 'gate_b') {
               // ── Gate A virtual phase: trade the test contract ──
               const vc = vs.virtualContract || { contractType: 'DIGITEVEN', ticks: 1 };
-              const targetContract = normalizeContractType(vc.contractType || (vc as any).type || 'DIGITEVEN');
-              const targetTicks = isLockMode1 ? 1 : Math.max(1, vc.ticks || s.ticks || 1);
+              const targetContract = normalizeContractType(
+                (vs.evalWinningSide?.enabled && vs.onVirtualWins?.contractType)
+                  ? vs.onVirtualWins.contractType
+                  : (vc.contractType || (vc as any).type || 'DIGITEVEN')
+              );
+              const targetTicks = isLockMode1 ? 1 : Math.max(1, (vs.evalWinningSide?.enabled && vs.evalWinningSide.ticks) ? vs.evalWinningSide.ticks : (vc.ticks || s.ticks || 1));
+              const targetBarrier = needsBarrier(targetContract)
+                ? ((vs.evalWinningSide?.enabled && vs.onVirtualWins?.barrier !== undefined) ? vs.onVirtualWins.barrier : (vc.barrier ?? 4))
+                : undefined;
               tradesToPlace = [{
                 contractType: targetContract,
-                barrier: needsBarrier(targetContract) ? (vc.barrier ?? 4) : undefined,
+                barrier: targetBarrier,
                 count: 1,
                 ticks: targetTicks,
               }];
               const lbl = TRADE_OPTIONS.find(o => o.value === targetContract)?.label || targetContract;
               const barText = vc.barrier !== undefined && needsBarrier(targetContract) ? ` ${vc.barrier}` : '';
-              const mMode = vs.onVirtualWins?.mode === 'consec' ? 'Streak' : 'Total';
-              set({ adaptiveLiveStatus: `🧪 V-SWITCHER [Virtual]: Testing ${lbl}${barText} (${mMode}: ${vs._consecWins || 0}W / ${vs._consecLosses || 0}L)` });
+              if (vs.evalWinningSide?.enabled) {
+                const sTarget = Math.max(1, Number(vs.evalWinningSide.sampleTrades) || 10);
+                const lA = TRADE_OPTIONS.find(o => o.value === (vs.onVirtualWins?.contractType || 'DIGITUNDER'))?.label || vs.onVirtualWins?.contractType || 'Side A';
+                const lB = TRADE_OPTIONS.find(o => o.value === (vs.onVirtualLosses?.contractType || 'DIGITOVER'))?.label || vs.onVirtualLosses?.contractType || 'Side B';
+                const barA = vs.onVirtualWins?.barrier !== undefined && needsBarrier(vs.onVirtualWins?.contractType || 'DIGITUNDER') ? ` ${vs.onVirtualWins.barrier}` : '';
+                const barB = vs.onVirtualLosses?.barrier !== undefined && needsBarrier(vs.onVirtualLosses?.contractType || 'DIGITOVER') ? ` ${vs.onVirtualLosses.barrier}` : '';
+                set({ adaptiveLiveStatus: `🧪 V-SWITCHER [Sample ${vs._evalSampleTrades || 0}/${sTarget}]: ${lA}${barA} (${vs._evalWinsA || 0}W) vs ${lB}${barB} (${vs._evalWinsB || 0}W)` });
+              } else {
+                const mMode = vs.onVirtualWins?.mode === 'consec' ? 'Streak' : 'Total';
+                set({ adaptiveLiveStatus: `🧪 V-SWITCHER [Virtual]: Testing ${lbl}${barText} (${mMode}: ${vs._consecWins || 0}W / ${vs._consecLosses || 0}L)` });
+              }
 
             } else if (isVirtual && vs._phase === 'gate_b') {
               // ── Gate B virtual phase: trade the locked contract (set by Gate A) ──
@@ -4272,7 +4682,52 @@ export const useBotStore = create<BotStoreState>()(
 
             // Check Master Return: Start Real → Switch to Virtual
             let masterReturnHit = false;
-            if (vsState.startRealToVirtual) {
+            if (vsState.scalpMode?.enabled) {
+              // ⚡ SCALP MODE for normal virtual system
+              const smMaxWins = Math.max(1, Number(vsState.scalpMode.maxRealWins) || 1);
+              const smMaxLosses = Math.max(1, Number(vsState.scalpMode.maxRealLosses) || 1);
+              const onLossAfterWin = vsState.scalpMode.onLossAfterWin || 'recover_1win';
+              const smFirst = vsState._scalpFirstTrade ?? null;
+              const smNewFirst: 'win' | 'loss' = smFirst !== null ? smFirst : (roundIsWin ? 'win' : 'loss');
+              const smWins = (vsState._scalpRealWins || 0) + (roundIsWin ? 1 : 0);
+              const smLosses = (vsState._scalpRealLosses || 0) + (roundIsWin ? 0 : 1);
+              const wasRecovering = Boolean(vsState._scalpRecovering);
+              let newRecovering = wasRecovering;
+
+              if (smNewFirst === 'loss') {
+                if (roundIsWin || smLosses >= smMaxLosses) masterReturnHit = true;
+              } else {
+                if (roundIsWin) {
+                  if (wasRecovering || smWins >= smMaxWins) masterReturnHit = true;
+                } else {
+                  if (onLossAfterWin === 'exit_immediate') {
+                    masterReturnHit = true;
+                  } else {
+                    if (smLosses >= smMaxLosses) {
+                      masterReturnHit = true;
+                    } else {
+                      newRecovering = true;
+                    }
+                  }
+                }
+              }
+
+              if (!masterReturnHit) {
+                useDerivStore.getState().setVirtualSettings({
+                  _scalpFirstTrade: smNewFirst,
+                  _scalpRealWins: smWins,
+                  _scalpRealLosses: smLosses,
+                  _scalpRecovering: newRecovering,
+                } as any);
+              } else {
+                useDerivStore.getState().setVirtualSettings({
+                  _scalpFirstTrade: null,
+                  _scalpRealWins: 0,
+                  _scalpRealLosses: 0,
+                  _scalpRecovering: false,
+                } as any);
+              }
+            } else if (vsState.startRealToVirtual) {
               const streak = vsState.rTriggerType === 'losses' ? rConsecLosses : rConsecWins;
               const threshold = Math.max(1, Number(vsState.rThreshold) || 1);
               const val = vsState.rTriggerMode === 'total' 
@@ -4311,7 +4766,9 @@ export const useBotStore = create<BotStoreState>()(
                 gateBRealTotalLosses: 0,
                 gateBRealTotalTrades: 0,
               };
-              const masterMsg = `⚡ Master Real Target [${vsState.rThreshold} ${vsState.rTriggerType}] hit! Returned to Gate A (Digit Pattern Scanning).`;
+              const masterMsg = vsState.scalpMode?.enabled
+                ? `⚡ SCALP MODE: Target reached! Returned to Gate A (Digit Pattern Scanning).`
+                : `⚡ Master Real Target [${vsState.rThreshold} ${vsState.rTriggerType}] hit! Returned to Gate A (Digit Pattern Scanning).`;
               get().addJournal('switcher', 'Master Return → Gate A', masterMsg);
               set({
                 botStatusMsg: masterMsg,
@@ -4367,7 +4824,9 @@ export const useBotStore = create<BotStoreState>()(
                 eng.virtualPatternState.gateBRealTotalLosses = 0;
                 eng.virtualPatternState.gateBRealTotalTrades = 0;
 
-                const masterProgress = vsState.startRealToVirtual
+                const masterProgress = vsState.scalpMode?.enabled
+                  ? ` (Scalp: ${vsState._scalpFirstTrade ?? 'start'}|W:${vsState._scalpRealWins || 0}|L:${vsState._scalpRealLosses || 0})`
+                  : vsState.startRealToVirtual
                   ? ` (Master: ${vsState.rTriggerMode === 'total' ? (vsState.rTriggerType === 'losses' ? realLosses : realWins) : (vsState.rTriggerType === 'losses' ? rConsecLosses : rConsecWins)}/${vsState.rThreshold} ${vsState.rTriggerType})`
                   : '';
                 const cycleMsg = `🔷 Gate B Real Cycle (${retThresh} ${retMode === 'consec' ? 'streak ' : 'total '}${retType}) met! Cycling back to Gate B Virtual${masterProgress}.`;

@@ -59,6 +59,12 @@ export interface LaxPrimeStepConfig {
     rTriggerType: 'wins' | 'losses';
     rTriggerMode: 'consec' | 'total';
     rThreshold: number;
+    scalpMode?: {
+      enabled: boolean;
+      maxRealWins: number;
+      maxRealLosses: number;
+      onLossAfterWin?: 'recover_1win' | 'exit_immediate';
+    };
     smartSettings?: {
       enabled: boolean;
       type: 'sequence' | 'alternating';
@@ -1366,6 +1372,16 @@ export function MiniLaxPrimeModal({
             mode: (adaptiveSwitch.virtualSwitcher.gateB.mode || 'consec') as 'consec' | 'total',
             triggerType: (adaptiveSwitch.virtualSwitcher.gateB.triggerType || 'losses') as 'wins' | 'losses' | 'trades',
           } : undefined,
+          evalWinningSide: adaptiveSwitch.virtualSwitcher.evalWinningSide ? {
+            enabled: !!adaptiveSwitch.virtualSwitcher.evalWinningSide.enabled,
+            sampleTrades: Math.max(1, Number(adaptiveSwitch.virtualSwitcher.evalWinningSide.sampleTrades) || 10),
+          } : undefined,
+          scalpMode: adaptiveSwitch.virtualSwitcher.scalpMode ? {
+            enabled: !!adaptiveSwitch.virtualSwitcher.scalpMode.enabled,
+            maxRealWins: Math.max(1, Number(adaptiveSwitch.virtualSwitcher.scalpMode.maxRealWins) || 1),
+            maxRealLosses: Math.max(1, Number(adaptiveSwitch.virtualSwitcher.scalpMode.maxRealLosses) || 1),
+            onLossAfterWin: adaptiveSwitch.virtualSwitcher.scalpMode.onLossAfterWin || 'recover_1win',
+          } : undefined,
         } : undefined,
       },
       virtualSettings: {
@@ -2470,7 +2486,7 @@ export function MiniLaxPrimeModal({
                       <div className="absolute left-0.5 top-0.5 w-3 h-3 bg-white rounded-full transition-transform peer-checked:translate-x-4" />
                     </label>
                   </div>
-                  {virtualMode.startRealToVirtual && (
+                  {virtualMode.startRealToVirtual && !virtualMode.scalpMode?.enabled && (
                     <div className="flex flex-wrap items-center gap-2 text-[11px]">
                       <span className="text-gray-400">Trigger on:</span>
                       <select value={virtualMode.rTriggerType} onChange={e => updateVS({ rTriggerType: e.target.value as 'wins' | 'losses' })}
@@ -2493,6 +2509,78 @@ export function MiniLaxPrimeModal({
                     <span className="text-rose-400 font-bold">{virtualMode.realLosses || 0}L</span>
                     <span className="text-gray-600">|</span>
                     <span className="text-gray-400">Streak {virtualMode.rConsecWins || 0}W / {virtualMode.rConsecLosses || 0}L</span>
+                  </div>
+
+                  {/* ⚡ SCALP MODE for Normal Virtual System */}
+                  <div className="rounded-md border border-purple-500/25 bg-purple-500/8 p-2 space-y-1.5">
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-[10px] font-bold text-purple-300">⚡ SCALP MODE</span>
+                        <span className="text-[8px] text-gray-500 italic">Smart return per real session</span>
+                      </div>
+                      <label className="relative inline-flex items-center cursor-pointer">
+                        <input type="checkbox" className="sr-only peer"
+                          checked={virtualMode.scalpMode?.enabled ?? false}
+                          onChange={e => updateVS({
+                            scalpMode: { enabled: e.target.checked, maxRealWins: virtualMode.scalpMode?.maxRealWins ?? 1, maxRealLosses: virtualMode.scalpMode?.maxRealLosses ?? 1 },
+                            startRealToVirtual: e.target.checked ? true : virtualMode.startRealToVirtual,
+                          })} />
+                        <div className="w-7 h-3.5 bg-slate-700 peer-checked:bg-purple-600 rounded-full transition-colors" />
+                        <div className="absolute left-0.5 top-0.5 w-2.5 h-2.5 bg-white rounded-full transition-transform peer-checked:translate-x-3.5" />
+                      </label>
+                    </div>
+                    {virtualMode.scalpMode?.enabled && (
+                      <>
+                        <p className="text-[8px] text-gray-400">
+                          <span className="text-red-400 font-bold">Loss-start:</span> waits 1 win → virtual. &nbsp;
+                          <span className="text-green-400 font-bold">Win-start:</span> {(virtualMode.scalpMode?.onLossAfterWin || 'recover_1win') === 'recover_1win' ? 'loss recovers on 1 win → virtual' : 'exits immediately on loss'}.
+                        </p>
+                        <div className="flex flex-wrap items-center gap-1.5 text-[9px] text-gray-300">
+                          <span>Max Wins:</span>
+                          <input type="number" min={1} max={99}
+                            value={virtualMode.scalpMode?.maxRealWins ?? 1}
+                            onChange={e => updateVS({ scalpMode: { ...virtualMode.scalpMode!, maxRealWins: Math.max(1, +e.target.value || 1) } })}
+                            className="w-8 bg-slate-900 border border-white/10 rounded px-1 py-0.5 text-center text-white text-[9px]"
+                            style={{ background: '#0f172a', color: '#fff' }} />
+                          <span>Max Losses:</span>
+                          <input type="number" min={1} max={99}
+                            value={virtualMode.scalpMode?.maxRealLosses ?? 1}
+                            onChange={e => updateVS({ scalpMode: { ...virtualMode.scalpMode!, maxRealLosses: Math.max(1, +e.target.value || 1) } })}
+                            className="w-8 bg-slate-900 border border-white/10 rounded px-1 py-0.5 text-center text-white text-[9px]"
+                            style={{ background: '#0f172a', color: '#fff' }} />
+                        </div>
+                        <div className="flex flex-col gap-1 text-[9px] pt-1 border-t border-purple-500/20">
+                          <span className="text-gray-400 font-semibold">On Loss After Win:</span>
+                          <div className="flex gap-1.5">
+                            <button type="button"
+                              onClick={() => updateVS({ scalpMode: { ...virtualMode.scalpMode!, onLossAfterWin: 'recover_1win' } })}
+                              className={`flex-1 px-1.5 py-1 rounded text-[8px] font-bold text-center border transition-all ${
+                                (virtualMode.scalpMode?.onLossAfterWin || 'recover_1win') === 'recover_1win'
+                                  ? 'bg-purple-600 text-white border-purple-400'
+                                  : 'bg-slate-900/60 text-gray-400 border-white/10 hover:text-white'
+                              }`}>
+                              🛡️ Recover 1 Win then Virtual
+                            </button>
+                            <button type="button"
+                              onClick={() => updateVS({ scalpMode: { ...virtualMode.scalpMode!, onLossAfterWin: 'exit_immediate' } })}
+                              className={`flex-1 px-1.5 py-1 rounded text-[8px] font-bold text-center border transition-all ${
+                                virtualMode.scalpMode?.onLossAfterWin === 'exit_immediate'
+                                  ? 'bg-rose-600 text-white border-rose-400'
+                                  : 'bg-slate-900/60 text-gray-400 border-white/10 hover:text-white'
+                              }`}>
+                              ⚡ Exit Immediately on Loss
+                            </button>
+                          </div>
+                        </div>
+                        {!virtualMode.isVirtualMode && (
+                          <div className="bg-purple-500/12 rounded px-2 py-1 text-[9px] text-purple-200 flex gap-2.5">
+                            <span>Start: <b>{(virtualMode as any)._scalpFirstTrade ?? 'pending'}</b></span>
+                            <span>Wins: <b className="text-green-400">{(virtualMode as any)._scalpRealWins ?? 0}</b></span>
+                            <span>Losses: <b className="text-red-400">{(virtualMode as any)._scalpRealLosses ?? 0}</b></span>
+                          </div>
+                        )}
+                      </>
+                    )}
                   </div>
                 </div>
                 </div>
@@ -2545,6 +2633,7 @@ export function MiniLaxPrimeModal({
                     onVirtualLosses: { contractType: 'DIGITOVER',  barrier: 5, ticks: 1, threshold: 3, mode: 'consec' as const },
                     returnToVirtual: { triggerType: 'wins' as const, mode: 'consec' as const, threshold: 3 },
                     gateB: { enabled: false, threshold: 2, mode: 'consec' as const, triggerType: 'losses' as const },
+                    evalWinningSide: { enabled: false, sampleTrades: 10 },
                   };
 
                   const isLockMode1 = Boolean(continuousLock?.enabled && continuousLock?.mode === 'no_recheck');
@@ -2588,6 +2677,13 @@ export function MiniLaxPrimeModal({
                     };
                     updateVS({ gateB: { ...cur, ...patch } });
                   };
+                  const updateEvalWinningSide = (patch: Partial<NonNullable<typeof vs.evalWinningSide>>) => {
+                    const cur = {
+                      enabled: vs.evalWinningSide?.enabled ?? false,
+                      sampleTrades: Math.max(1, Number(vs.evalWinningSide?.sampleTrades) || 10),
+                    };
+                    updateVS({ evalWinningSide: { ...cur, ...patch } });
+                  };
 
                   const winNeedsBarrier  = needsBarrier(vs.onVirtualWins?.contractType  || 'DIGITUNDER');
                   const lossNeedsBarrier = needsBarrier(vs.onVirtualLosses?.contractType || 'DIGITOVER');
@@ -2623,6 +2719,11 @@ export function MiniLaxPrimeModal({
                             <span className="text-emerald-400 font-bold">V-Wins: {vs._totalWins || 0} ({vs._consecWins || 0} consec)</span>
                             <span className="text-rose-400 font-bold">V-Loss: {vs._totalLosses || 0} ({vs._consecLosses || 0} consec)</span>
                             <span className="text-cyan-400 font-bold">Real: {vs._rTotalTrades || 0}</span>
+                            {vs.evalWinningSide?.enabled && (
+                              <span className="text-amber-400 font-bold">
+                                🎲 Sample: {vs._evalSampleTrades || 0}/{vs.evalWinningSide?.sampleTrades || 10} (A: {vs._evalWinsA || 0}W vs B: {vs._evalWinsB || 0}W{vs._evalFirstWinSide ? ` | 1st: ${vs._evalFirstWinSide}` : ''})
+                              </span>
+                            )}
                             {vs._phase === 'gate_b' && (
                               <span className="text-orange-400 font-bold">
                                 🔷 Gate B: {vs.gateB?.triggerType === 'wins' ? (vs.gateB?.mode === 'consec' ? vs._gateBConsecWins || 0 : vs._gateBTotalWins || 0) : vs.gateB?.triggerType === 'losses' ? (vs.gateB?.mode === 'consec' ? vs._gateBConsecLosses || 0 : vs._gateBTotalLosses || 0) : vs._gateBTotalTrades || 0}/{vs.gateB?.threshold || 2} {vs.gateB?.triggerType}
@@ -2630,154 +2731,288 @@ export function MiniLaxPrimeModal({
                             )}
                           </div>
 
-                          {/* ── Section 1: Virtual Test Contract ── */}
-                          <div className="rounded-lg border border-purple-500/20 bg-purple-500/5 p-2.5 space-y-2">
-                            <span className="text-[10px] font-bold text-purple-300">1. Virtual Test Contract</span>
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              <select value={vs.virtualContract?.contractType || 'DIGITEVEN'}
-                                onChange={e => updateVirtContract({ contractType: e.target.value })}
-                                className="flex-1 bg-slate-900 border border-white/10 rounded px-1.5 py-0.5 text-white text-[9px]"
-                                style={{ background: '#0f172a', color: '#fff' }}>
-                                {TRADE_OPTIONS.map(opt => <option key={opt.value} value={opt.value} style={{ background: '#0f172a' }}>{opt.label}</option>)}
-                              </select>
-                              {virtNeedsBarrier && (
+                          {/* ── Section 1: Virtual Test Contract(s) ── */}
+                          {vs.evalWinningSide?.enabled ? (
+                            <div className="rounded-lg border border-purple-500/20 bg-purple-500/5 p-2.5 space-y-2">
+                              <div className="flex items-center justify-between">
+                                <span className="text-[10px] font-bold text-purple-300">1. Virtual Test Contracts (Two Sides to Evaluate)</span>
+                                <span className="text-[8px] font-bold text-amber-400">⚡ Auto-Switch Winning Side</span>
+                              </div>
+                              {/* Contract A */}
+                              <div className="flex flex-wrap items-center gap-1.5 text-[9px]">
+                                <span className="text-emerald-400 font-bold min-w-[70px]">Contract A:</span>
+                                <select value={vs.onVirtualWins?.contractType || 'DIGITUNDER'}
+                                  onChange={e => {
+                                    updateWinRule({ contractType: e.target.value });
+                                    updateVirtContract({ contractType: e.target.value });
+                                  }}
+                                  className="flex-1 bg-slate-900 border border-white/10 rounded px-1.5 py-0.5 text-white text-[9px]"
+                                  style={{ background: '#0f172a', color: '#fff' }}>
+                                  {TRADE_OPTIONS.map(opt => <option key={opt.value} value={opt.value} style={{ background: '#0f172a' }}>{opt.label}</option>)}
+                                </select>
+                                {winNeedsBarrier && (
+                                  <div className="flex items-center gap-1">
+                                    <span className="text-gray-400">Bar:</span>
+                                    <input type="number" min={0} max={9}
+                                      value={vs.onVirtualWins?.barrier ?? 4}
+                                      onChange={e => {
+                                        const b = Math.min(9, Math.max(0, +e.target.value || 0));
+                                        updateWinRule({ barrier: b });
+                                        updateVirtContract({ barrier: b });
+                                      }}
+                                      className="w-8 bg-slate-900 border border-white/10 rounded px-1 py-0.5 text-center text-white text-[9px]"
+                                      style={{ background: '#0f172a', color: '#fff' }} />
+                                  </div>
+                                )}
+                              </div>
+                              {/* Contract B */}
+                              <div className="flex flex-wrap items-center gap-1.5 text-[9px]">
+                                <span className="text-rose-400 font-bold min-w-[70px]">Contract B:</span>
+                                <select value={vs.onVirtualLosses?.contractType || 'DIGITOVER'}
+                                  onChange={e => updateLossRule({ contractType: e.target.value })}
+                                  className="flex-1 bg-slate-900 border border-white/10 rounded px-1.5 py-0.5 text-white text-[9px]"
+                                  style={{ background: '#0f172a', color: '#fff' }}>
+                                  {TRADE_OPTIONS.map(opt => <option key={opt.value} value={opt.value} style={{ background: '#0f172a' }}>{opt.label}</option>)}
+                                </select>
+                                {lossNeedsBarrier && (
+                                  <div className="flex items-center gap-1">
+                                    <span className="text-gray-400">Bar:</span>
+                                    <input type="number" min={0} max={9}
+                                      value={vs.onVirtualLosses?.barrier ?? 5}
+                                      onChange={e => updateLossRule({ barrier: Math.min(9, Math.max(0, +e.target.value || 0)) })}
+                                      className="w-8 bg-slate-900 border border-white/10 rounded px-1 py-0.5 text-center text-white text-[9px]"
+                                      style={{ background: '#0f172a', color: '#fff' }} />
+                                  </div>
+                                )}
+                              </div>
+                            </div>
+                          ) : (
+                            <div className="rounded-lg border border-purple-500/20 bg-purple-500/5 p-2.5 space-y-2">
+                              <span className="text-[10px] font-bold text-purple-300">1. Virtual Test Contract</span>
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <select value={vs.virtualContract?.contractType || 'DIGITEVEN'}
+                                  onChange={e => updateVirtContract({ contractType: e.target.value })}
+                                  className="flex-1 bg-slate-900 border border-white/10 rounded px-1.5 py-0.5 text-white text-[9px]"
+                                  style={{ background: '#0f172a', color: '#fff' }}>
+                                  {TRADE_OPTIONS.map(opt => <option key={opt.value} value={opt.value} style={{ background: '#0f172a' }}>{opt.label}</option>)}
+                                </select>
+                                {virtNeedsBarrier && (
+                                  <div className="flex items-center gap-1">
+                                    <span className="text-gray-400">Bar:</span>
+                                    <input type="number" min={0} max={9}
+                                      value={vs.virtualContract?.barrier ?? 4}
+                                      onChange={e => updateVirtContract({ barrier: Math.min(9, Math.max(0, +e.target.value || 0)) })}
+                                      className="w-8 bg-slate-900 border border-white/10 rounded px-1 py-0.5 text-center text-white text-[9px]"
+                                      style={{ background: '#0f172a', color: '#fff' }} />
+                                  </div>
+                                )}
                                 <div className="flex items-center gap-1">
-                                  <span className="text-[9px] text-gray-400">Bar:</span>
-                                  <input type="number" min={0} max={9}
-                                    value={vs.virtualContract?.barrier ?? 4}
-                                    onChange={e => updateVirtContract({ barrier: Math.min(9, Math.max(0, +e.target.value || 0)) })}
-                                    className="w-8 bg-slate-900 border border-white/10 rounded px-1 py-0.5 text-center text-white text-[9px]"
+                                  <span className="text-[9px] text-purple-400 font-bold">Ticks:</span>
+                                  <input type="number" min={1} max={100}
+                                    value={isLockMode1 ? 1 : (vs.virtualContract?.ticks ?? 1)}
+                                    disabled={isLockMode1}
+                                    onChange={e => updateVirtContract({ ticks: Math.max(1, +e.target.value || 1) })}
+                                    className={`w-9 bg-slate-900 border border-white/10 rounded px-1 py-0.5 text-center text-white text-[9px] ${isLockMode1 ? 'opacity-50 cursor-not-allowed' : ''}`}
                                     style={{ background: '#0f172a', color: '#fff' }} />
+                                  {isLockMode1 && <span className="text-[8px] text-amber-400 font-bold">Pattern</span>}
                                 </div>
-                              )}
-                              <div className="flex items-center gap-1">
-                                <span className="text-[9px] text-purple-400 font-bold">Ticks:</span>
-                                <input type="number" min={1} max={100}
-                                  value={isLockMode1 ? 1 : (vs.virtualContract?.ticks ?? 1)}
-                                  disabled={isLockMode1}
-                                  onChange={e => updateVirtContract({ ticks: Math.max(1, +e.target.value || 1) })}
-                                  className={`w-9 bg-slate-900 border border-white/10 rounded px-1 py-0.5 text-center text-white text-[9px] ${isLockMode1 ? 'opacity-50 cursor-not-allowed' : ''}`}
-                                  style={{ background: '#0f172a', color: '#fff' }} />
-                                {isLockMode1 && <span className="text-[8px] text-amber-400 font-bold">Pattern</span>}
                               </div>
                             </div>
+                          )}
+
+                          {/* ── Section 1.5: Winning Side Auto-Switch (Sample Size & Ticks) ── */}
+                          <div className="rounded-lg border border-amber-500/25 bg-amber-500/5 p-2.5 space-y-2">
+                            <div className="flex items-center justify-between">
+                              <div className="flex items-center gap-1.5">
+                                <span className="text-[10px] font-bold text-amber-400">⚡ WINNING SIDE AUTO-SWITCH</span>
+                                <span className="text-[8px] text-gray-400 italic">(Auto-choose winning side in sample)</span>
+                              </div>
+                              <label className="relative inline-flex items-center cursor-pointer">
+                                <input type="checkbox" className="sr-only peer" checked={!!vs.evalWinningSide?.enabled}
+                                  onChange={e => updateEvalWinningSide({ enabled: e.target.checked })} />
+                                <div className="w-8 h-4 bg-slate-700 peer-checked:bg-amber-500 rounded-full transition-colors" />
+                                <div className="absolute left-0.5 top-0.5 w-3 h-3 bg-white rounded-full transition-transform peer-checked:translate-x-4" />
+                              </label>
+                            </div>
+                            {vs.evalWinningSide?.enabled && (
+                              <div className="space-y-1.5 pt-1 border-t border-white/5">
+                                <p className="text-[9px] text-gray-400 leading-relaxed">
+                                  Runs virtual trades between <span className="text-emerald-400 font-bold">Contract A</span> and <span className="text-rose-400 font-bold">Contract B</span> for the sample trades below. The side with the most wins (or 1st win on draw) is automatically traded in Gate B (if ON) or REAL.
+                                </p>
+                                <div className="flex flex-wrap items-center gap-2 text-[9px]">
+                                  <div className="flex items-center gap-1">
+                                    <span className="text-gray-400">Sample Trades:</span>
+                                    <input type="number" min={1} max={999}
+                                      value={vs.evalWinningSide?.sampleTrades ?? 10}
+                                      onChange={e => updateEvalWinningSide({ sampleTrades: Math.max(1, +e.target.value || 1) })}
+                                      className="w-10 bg-slate-900 border border-amber-500/30 rounded px-1 py-0.5 text-center text-amber-400 font-bold text-[9px]"
+                                      style={{ background: '#0f172a', color: '#fbbf24' }} />
+                                    <span className="text-gray-400">trades</span>
+                                  </div>
+                                  <div className="flex items-center gap-1">
+                                    <span className="text-gray-400">Ticks:</span>
+                                    <input type="number" min={1} max={100}
+                                      value={isLockMode1 ? 1 : (vs.evalWinningSide?.ticks ?? vs.onVirtualWins?.ticks ?? 1)}
+                                      disabled={isLockMode1}
+                                      onChange={e => {
+                                        const t = Math.max(1, +e.target.value || 1);
+                                        updateEvalWinningSide({ ticks: t });
+                                        updateWinRule({ ticks: t });
+                                        updateLossRule({ ticks: t });
+                                        updateVirtContract({ ticks: t });
+                                      }}
+                                      className="w-9 bg-slate-900 border border-purple-500/30 rounded px-1 py-0.5 text-center text-purple-300 font-bold text-[9px]"
+                                      style={{ background: '#0f172a', color: '#d8b4fe' }} />
+                                    <span className="text-gray-400">tick(s)</span>
+                                  </div>
+                                </div>
+                                <div className="p-1.5 rounded bg-amber-500/10 border border-amber-500/20 text-[9px] text-amber-200 flex flex-wrap justify-between items-center gap-1">
+                                  <span>
+                                    📊 Progress: <strong>{vs._evalSampleTrades || 0}/{vs.evalWinningSide?.sampleTrades || 10}</strong>
+                                  </span>
+                                  <span>
+                                    Contract A: <strong>{vs._evalWinsA || 0}W</strong> vs Contract B: <strong>{vs._evalWinsB || 0}W</strong>
+                                  </span>
+                                  {vs._evalFirstWinSide && (
+                                    <span className="text-cyan-300">
+                                      1st Win: Side {vs._evalFirstWinSide}
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
+                            )}
                           </div>
 
-                          {/* ── Section 2: On Virtual Wins → Real ── */}
-                          <div className="rounded-lg border border-emerald-500/20 bg-emerald-500/5 p-2.5 space-y-2">
-                            <span className="text-[10px] font-bold text-emerald-300">2. On Virtual Wins → Trade Real</span>
-                            <div className="flex flex-wrap items-center gap-1.5 text-[9px]">
-                              <span className="text-gray-400">After</span>
-                              <input type="number" min={1} max={99}
-                                value={vs.onVirtualWins?.threshold ?? 3}
-                                onChange={e => updateWinRule({ threshold: Math.max(1, +e.target.value || 1) })}
-                                className="w-9 bg-slate-900 border border-white/10 rounded px-1 py-0.5 text-center text-white text-[9px]"
-                                style={{ background: '#0f172a', color: '#fff' }} />
-                              <span className="text-gray-400">wins</span>
-                              {(['consec', 'total'] as const).map(m => (
-                                <button key={m} type="button" onClick={() => updateWinRule({ mode: m })}
-                                  className={`text-[9px] font-bold px-1.5 py-0.5 rounded transition-all ${
-                                    (vs.onVirtualWins?.mode || 'consec') === m ? 'bg-emerald-500 text-black' : 'bg-white/5 text-gray-400'
-                                  }`}>
-                                  {m === 'consec' ? 'Streak' : 'Total'}
-                                </button>
-                              ))}
-                            </div>
-                            <div className="flex flex-wrap items-center gap-1.5 text-[9px]">
-                              <span className="text-gray-400">Real Contract:</span>
-                              <select value={vs.onVirtualWins?.contractType || 'DIGITUNDER'}
-                                onChange={e => updateWinRule({ contractType: e.target.value })}
-                                className="flex-1 bg-slate-900 border border-white/10 rounded px-1.5 py-0.5 text-white text-[9px]"
-                                style={{ background: '#0f172a', color: '#fff' }}>
-                                {TRADE_OPTIONS.map(opt => <option key={opt.value} value={opt.value} style={{ background: '#0f172a' }}>{opt.label}</option>)}
-                              </select>
-                              {winNeedsBarrier && (
-                                <input type="number" min={0} max={9}
-                                  value={vs.onVirtualWins?.barrier ?? 4}
-                                  onChange={e => updateWinRule({ barrier: Math.min(9, Math.max(0, +e.target.value || 0)) })}
-                                  className="w-8 bg-slate-900 border border-white/10 rounded px-1 py-0.5 text-center text-white text-[9px]"
-                                  style={{ background: '#0f172a', color: '#fff' }} />
-                              )}
-                              <div className="flex items-center gap-1">
-                                <span className="text-purple-400 font-bold">Ticks:</span>
-                                <input type="number" min={1} max={100}
-                                  value={isLockMode1 ? 1 : (vs.onVirtualWins?.ticks ?? 1)}
-                                  disabled={isLockMode1}
-                                  onChange={e => updateWinRule({ ticks: Math.max(1, +e.target.value || 1) })}
-                                  className={`w-9 bg-slate-900 border border-white/10 rounded px-1 py-0.5 text-center text-white text-[9px] ${isLockMode1 ? 'opacity-50 cursor-not-allowed' : ''}`}
-                                  style={{ background: '#0f172a', color: '#fff' }} />
-                                {isLockMode1 && <span className="text-[8px] text-amber-400 font-bold">Pattern</span>}
+                          {/* ── Section 2 & 3: Standard Rules (Only when Winning Side is OFF) ── */}
+                          {!vs.evalWinningSide?.enabled ? (
+                            <>
+                              {/* ── Section 2: On Virtual Wins (Side A) → Real ── */}
+                              <div className="rounded-lg border border-emerald-500/20 bg-emerald-500/5 p-2.5 space-y-2">
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                  <span className="text-[10px] font-bold text-emerald-300">2. On Virtual Wins (Side A) → Trade Real</span>
+                                </div>
+                                <div className="flex flex-wrap items-center gap-1.5 text-[9px]">
+                                  <span className="text-gray-400">After</span>
+                                  <input type="number" min={1} max={99}
+                                    value={vs.onVirtualWins?.threshold ?? 3}
+                                    onChange={e => updateWinRule({ threshold: Math.max(1, +e.target.value || 1) })}
+                                    className="w-9 bg-slate-900 border border-white/10 rounded px-1 py-0.5 text-center text-white text-[9px]"
+                                    style={{ background: '#0f172a', color: '#fff' }} />
+                                  <span className="text-gray-400">wins</span>
+                                  {(['consec', 'total'] as const).map(m => (
+                                    <button key={m} type="button" onClick={() => updateWinRule({ mode: m })}
+                                      className={`text-[9px] font-bold px-1.5 py-0.5 rounded transition-all ${
+                                        (vs.onVirtualWins?.mode || 'consec') === m ? 'bg-emerald-500 text-black' : 'bg-white/5 text-gray-400'
+                                      }`}>
+                                      {m === 'consec' ? 'Streak' : 'Total'}
+                                    </button>
+                                  ))}
+                                </div>
+                                <div className="flex flex-wrap items-center gap-1.5 text-[9px]">
+                                  <span className="text-gray-400">Real Contract:</span>
+                                  <select value={vs.onVirtualWins?.contractType || 'DIGITUNDER'}
+                                    onChange={e => updateWinRule({ contractType: e.target.value })}
+                                    className="flex-1 bg-slate-900 border border-white/10 rounded px-1.5 py-0.5 text-white text-[9px]"
+                                    style={{ background: '#0f172a', color: '#fff' }}>
+                                    {TRADE_OPTIONS.map(opt => <option key={opt.value} value={opt.value} style={{ background: '#0f172a' }}>{opt.label}</option>)}
+                                  </select>
+                                  {winNeedsBarrier && (
+                                    <input type="number" min={0} max={9}
+                                      value={vs.onVirtualWins?.barrier ?? 4}
+                                      onChange={e => updateWinRule({ barrier: Math.min(9, Math.max(0, +e.target.value || 0)) })}
+                                      className="w-8 bg-slate-900 border border-white/10 rounded px-1 py-0.5 text-center text-white text-[9px]"
+                                      style={{ background: '#0f172a', color: '#fff' }} />
+                                  )}
+                                  <div className="flex items-center gap-1">
+                                    <span className="text-purple-400 font-bold">Ticks:</span>
+                                    <input type="number" min={1} max={100}
+                                      value={isLockMode1 ? 1 : (vs.onVirtualWins?.ticks ?? 1)}
+                                      disabled={isLockMode1}
+                                      onChange={e => updateWinRule({ ticks: Math.max(1, +e.target.value || 1) })}
+                                      className={`w-9 bg-slate-900 border border-white/10 rounded px-1 py-0.5 text-center text-white text-[9px] ${isLockMode1 ? 'opacity-50 cursor-not-allowed' : ''}`}
+                                      style={{ background: '#0f172a', color: '#fff' }} />
+                                    {isLockMode1 && <span className="text-[8px] text-amber-400 font-bold">Pattern</span>}
+                                  </div>
+                                </div>
+                                <div className="flex items-center gap-1.5 text-[9px]">
+                                  <span className="text-gray-500 shrink-0">Market:</span>
+                                  <select value={vs.onVirtualWins?.market || ''}
+                                    onChange={e => updateWinRule({ market: e.target.value || undefined })}
+                                    className="flex-1 bg-slate-900 border border-white/10 rounded px-1.5 py-0.5 text-white text-[9px]"
+                                    style={{ background: '#0f172a', color: '#fff' }}>
+                                    <option value="" style={{ background: '#0f172a' }}>— Same active market —</option>
+                                    {ALL_MARKETS.map(m => <option key={m.value} value={m.value} style={{ background: '#0f172a' }}>{m.label}</option>)}
+                                  </select>
+                                </div>
                               </div>
-                            </div>
-                            <div className="flex items-center gap-1.5 text-[9px]">
-                              <span className="text-gray-500 shrink-0">Market:</span>
-                              <select value={vs.onVirtualWins?.market || ''}
-                                onChange={e => updateWinRule({ market: e.target.value || undefined })}
-                                className="flex-1 bg-slate-900 border border-white/10 rounded px-1.5 py-0.5 text-white text-[9px]"
-                                style={{ background: '#0f172a', color: '#fff' }}>
-                                <option value="" style={{ background: '#0f172a' }}>— Same active market —</option>
-                                {ALL_MARKETS.map(m => <option key={m.value} value={m.value} style={{ background: '#0f172a' }}>{m.label}</option>)}
-                              </select>
-                            </div>
-                          </div>
 
-                          {/* ── Section 3: On Virtual Losses → Real ── */}
-                          <div className="rounded-lg border border-rose-500/20 bg-rose-500/5 p-2.5 space-y-2">
-                            <span className="text-[10px] font-bold text-rose-300">3. On Virtual Losses → Trade Real</span>
-                            <div className="flex flex-wrap items-center gap-1.5 text-[9px]">
-                              <span className="text-gray-400">After</span>
-                              <input type="number" min={1} max={99}
-                                value={vs.onVirtualLosses?.threshold ?? 3}
-                                onChange={e => updateLossRule({ threshold: Math.max(1, +e.target.value || 1) })}
-                                className="w-9 bg-slate-900 border border-white/10 rounded px-1 py-0.5 text-center text-white text-[9px]"
-                                style={{ background: '#0f172a', color: '#fff' }} />
-                              <span className="text-gray-400">losses</span>
-                              {(['consec', 'total'] as const).map(m => (
-                                <button key={m} type="button" onClick={() => updateLossRule({ mode: m })}
-                                  className={`text-[9px] font-bold px-1.5 py-0.5 rounded transition-all ${
-                                    (vs.onVirtualLosses?.mode || 'consec') === m ? 'bg-rose-500 text-black' : 'bg-white/5 text-gray-400'
-                                  }`}>
-                                  {m === 'consec' ? 'Streak' : 'Total'}
-                                </button>
-                              ))}
-                            </div>
-                            <div className="flex flex-wrap items-center gap-1.5 text-[9px]">
-                              <span className="text-gray-400">Real Contract:</span>
-                              <select value={vs.onVirtualLosses?.contractType || 'DIGITOVER'}
-                                onChange={e => updateLossRule({ contractType: e.target.value })}
-                                className="flex-1 bg-slate-900 border border-white/10 rounded px-1.5 py-0.5 text-white text-[9px]"
-                                style={{ background: '#0f172a', color: '#fff' }}>
-                                {TRADE_OPTIONS.map(opt => <option key={opt.value} value={opt.value} style={{ background: '#0f172a' }}>{opt.label}</option>)}
-                              </select>
-                              {lossNeedsBarrier && (
-                                <input type="number" min={0} max={9}
-                                  value={vs.onVirtualLosses?.barrier ?? 5}
-                                  onChange={e => updateLossRule({ barrier: Math.min(9, Math.max(0, +e.target.value || 0)) })}
-                                  className="w-8 bg-slate-900 border border-white/10 rounded px-1 py-0.5 text-center text-white text-[9px]"
-                                  style={{ background: '#0f172a', color: '#fff' }} />
-                              )}
-                              <div className="flex items-center gap-1">
-                                <span className="text-purple-400 font-bold">Ticks:</span>
-                                <input type="number" min={1} max={100}
-                                  value={isLockMode1 ? 1 : (vs.onVirtualLosses?.ticks ?? 1)}
-                                  disabled={isLockMode1}
-                                  onChange={e => updateLossRule({ ticks: Math.max(1, +e.target.value || 1) })}
-                                  className={`w-9 bg-slate-900 border border-white/10 rounded px-1 py-0.5 text-center text-white text-[9px] ${isLockMode1 ? 'opacity-50 cursor-not-allowed' : ''}`}
-                                  style={{ background: '#0f172a', color: '#fff' }} />
-                                {isLockMode1 && <span className="text-[8px] text-amber-400 font-bold">Pattern</span>}
+                              {/* ── Section 3: On Virtual Losses (Side B) → Real ── */}
+                              <div className="rounded-lg border border-rose-500/20 bg-rose-500/5 p-2.5 space-y-2">
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                  <span className="text-[10px] font-bold text-rose-300">3. On Virtual Losses (Side B) → Trade Real</span>
+                                </div>
+                                <div className="flex flex-wrap items-center gap-1.5 text-[9px]">
+                                  <span className="text-gray-400">After</span>
+                                  <input type="number" min={1} max={99}
+                                    value={vs.onVirtualLosses?.threshold ?? 3}
+                                    onChange={e => updateLossRule({ threshold: Math.max(1, +e.target.value || 1) })}
+                                    className="w-9 bg-slate-900 border border-white/10 rounded px-1 py-0.5 text-center text-white text-[9px]"
+                                    style={{ background: '#0f172a', color: '#fff' }} />
+                                  <span className="text-gray-400">losses</span>
+                                  {(['consec', 'total'] as const).map(m => (
+                                    <button key={m} type="button" onClick={() => updateLossRule({ mode: m })}
+                                      className={`text-[9px] font-bold px-1.5 py-0.5 rounded transition-all ${
+                                        (vs.onVirtualLosses?.mode || 'consec') === m ? 'bg-rose-500 text-black' : 'bg-white/5 text-gray-400'
+                                      }`}>
+                                      {m === 'consec' ? 'Streak' : 'Total'}
+                                    </button>
+                                  ))}
+                                </div>
+                                <div className="flex flex-wrap items-center gap-1.5 text-[9px]">
+                                  <span className="text-gray-400">Real Contract:</span>
+                                  <select value={vs.onVirtualLosses?.contractType || 'DIGITOVER'}
+                                    onChange={e => updateLossRule({ contractType: e.target.value })}
+                                    className="flex-1 bg-slate-900 border border-white/10 rounded px-1.5 py-0.5 text-white text-[9px]"
+                                    style={{ background: '#0f172a', color: '#fff' }}>
+                                    {TRADE_OPTIONS.map(opt => <option key={opt.value} value={opt.value} style={{ background: '#0f172a' }}>{opt.label}</option>)}
+                                  </select>
+                                  {lossNeedsBarrier && (
+                                    <input type="number" min={0} max={9}
+                                      value={vs.onVirtualLosses?.barrier ?? 5}
+                                      onChange={e => updateLossRule({ barrier: Math.min(9, Math.max(0, +e.target.value || 0)) })}
+                                      className="w-8 bg-slate-900 border border-white/10 rounded px-1 py-0.5 text-center text-white text-[9px]"
+                                      style={{ background: '#0f172a', color: '#fff' }} />
+                                  )}
+                                  <div className="flex items-center gap-1">
+                                    <span className="text-purple-400 font-bold">Ticks:</span>
+                                    <input type="number" min={1} max={100}
+                                      value={isLockMode1 ? 1 : (vs.onVirtualLosses?.ticks ?? 1)}
+                                      disabled={isLockMode1}
+                                      onChange={e => updateLossRule({ ticks: Math.max(1, +e.target.value || 1) })}
+                                      className={`w-9 bg-slate-900 border border-white/10 rounded px-1 py-0.5 text-center text-white text-[9px] ${isLockMode1 ? 'opacity-50 cursor-not-allowed' : ''}`}
+                                      style={{ background: '#0f172a', color: '#fff' }} />
+                                    {isLockMode1 && <span className="text-[8px] text-amber-400 font-bold">Pattern</span>}
+                                  </div>
+                                </div>
+                                <div className="flex items-center gap-1.5 text-[9px]">
+                                  <span className="text-gray-500 shrink-0">Market:</span>
+                                  <select value={vs.onVirtualLosses?.market || ''}
+                                    onChange={e => updateLossRule({ market: e.target.value || undefined })}>
+                                    <option value="" style={{ background: '#0f172a' }}>— Same active market —</option>
+                                    {ALL_MARKETS.map(m => <option key={m.value} value={m.value} style={{ background: '#0f172a' }}>{m.label}</option>)}
+                                  </select>
+                                </div>
+                              </div>
+                            </>
+                          ) : (
+                            <div className="rounded-lg border border-dashed border-amber-500/30 bg-amber-500/5 p-2 text-[9px] text-amber-200 flex items-center gap-2">
+                              <span className="text-sm">⚡</span>
+                              <div>
+                                <span className="font-bold text-amber-400">Automatic Decision Active:</span>{' '}
+                                <span>The bot evaluates <strong>Contract A</strong> vs <strong>Contract B</strong> over <strong>{vs.evalWinningSide?.sampleTrades ?? 10} trades</strong> ({vs.evalWinningSide?.ticks ?? vs.onVirtualWins?.ticks ?? 1} tick(s)). The winning side is automatically traded. Streak thresholds are bypassed.</span>
                               </div>
                             </div>
-                            <div className="flex items-center gap-1.5 text-[9px]">
-                              <span className="text-gray-500 shrink-0">Market:</span>
-                              <select value={vs.onVirtualLosses?.market || ''}
-                                onChange={e => updateLossRule({ market: e.target.value || undefined })}
-                                className="flex-1 bg-slate-900 border border-white/10 rounded px-1.5 py-0.5 text-white text-[9px]"
-                                style={{ background: '#0f172a', color: '#fff' }}>
-                                <option value="" style={{ background: '#0f172a' }}>— Same active market —</option>
-                                {ALL_MARKETS.map(m => <option key={m.value} value={m.value} style={{ background: '#0f172a' }}>{m.label}</option>)}
-                              </select>
-                            </div>
-                          </div>
+                          )}
 
                           {/* ── Section 3.5: Gate B (Optional Virtual Confirmation) ── */}
                           <div className="rounded-lg border border-orange-500/25 bg-orange-500/5 p-2.5 space-y-2">
@@ -2834,29 +3069,100 @@ export function MiniLaxPrimeModal({
                           {/* ── Section 4: Return to Virtual ── */}
                           <div className="rounded-lg border border-cyan-500/20 bg-cyan-500/5 p-2.5 space-y-2">
                             <span className="text-[10px] font-bold text-cyan-300">4. Return to Virtual After</span>
-                            <div className="flex flex-wrap items-center gap-1.5 text-[9px]">
-                              <input type="number" min={1} max={99}
-                                value={vs.returnToVirtual?.threshold ?? 3}
-                                onChange={e => updateReturnRule({ threshold: Math.max(1, +e.target.value || 1) })}
-                                className="w-9 bg-slate-900 border border-white/10 rounded px-1 py-0.5 text-center text-white text-[9px]"
-                                style={{ background: '#0f172a', color: '#fff' }} />
-                              {(['consec', 'total'] as const).map(m => (
-                                <button key={m} type="button" onClick={() => updateReturnRule({ mode: m })}
-                                  className={`text-[9px] font-bold px-1.5 py-0.5 rounded transition-all ${
-                                    (vs.returnToVirtual?.mode || 'consec') === m ? 'bg-cyan-500 text-black' : 'bg-white/5 text-gray-400'
-                                  }`}>
-                                  {m === 'consec' ? 'Streak' : 'Total'}
-                                </button>
-                              ))}
-                              <select value={vs.returnToVirtual?.triggerType || 'wins'}
-                                onChange={e => updateReturnRule({ triggerType: e.target.value as 'wins' | 'losses' | 'trades' })}
-                                className="bg-slate-900 border border-white/10 rounded px-1.5 py-0.5 text-white text-[9px]"
-                                style={{ background: '#0f172a', color: '#fff' }}>
-                                <option value="wins" style={{ background: '#0f172a' }}>Wins</option>
-                                <option value="losses" style={{ background: '#0f172a' }}>Losses</option>
-                                <option value="trades" style={{ background: '#0f172a' }}>Trades</option>
-                              </select>
-                              <span className="text-gray-400">in real mode</span>
+                            {!vs.scalpMode?.enabled && (
+                              <div className="flex flex-wrap items-center gap-1.5 text-[9px]">
+                                <input type="number" min={1} max={99}
+                                  value={vs.returnToVirtual?.threshold ?? 3}
+                                  onChange={e => updateReturnRule({ threshold: Math.max(1, +e.target.value || 1) })}
+                                  className="w-9 bg-slate-900 border border-white/10 rounded px-1 py-0.5 text-center text-white text-[9px]"
+                                  style={{ background: '#0f172a', color: '#fff' }} />
+                                {(['consec', 'total'] as const).map(m => (
+                                  <button key={m} type="button" onClick={() => updateReturnRule({ mode: m })}
+                                    className={`text-[9px] font-bold px-1.5 py-0.5 rounded transition-all ${
+                                      (vs.returnToVirtual?.mode || 'consec') === m ? 'bg-cyan-500 text-black' : 'bg-white/5 text-gray-400'
+                                    }`}>
+                                    {m === 'consec' ? 'Streak' : 'Total'}
+                                  </button>
+                                ))}
+                                <select value={vs.returnToVirtual?.triggerType || 'wins'}
+                                  onChange={e => updateReturnRule({ triggerType: e.target.value as 'wins' | 'losses' | 'trades' })}
+                                  className="bg-slate-900 border border-white/10 rounded px-1.5 py-0.5 text-white text-[9px]"
+                                  style={{ background: '#0f172a', color: '#fff' }}>
+                                  <option value="wins" style={{ background: '#0f172a' }}>Wins</option>
+                                  <option value="losses" style={{ background: '#0f172a' }}>Losses</option>
+                                  <option value="trades" style={{ background: '#0f172a' }}>Trades</option>
+                                </select>
+                                <span className="text-gray-400">in real mode</span>
+                              </div>
+                            )}
+
+                            {/* ⚡ SCALP MODE Panel */}
+                            <div className="rounded-md border border-purple-500/25 bg-purple-500/8 p-2 space-y-1.5">
+                              <div className="flex items-center justify-between">
+                                <div className="flex items-center gap-1.5">
+                                  <span className="text-[10px] font-bold text-purple-300">⚡ SCALP MODE</span>
+                                  <span className="text-[8px] text-gray-500 italic">Smart return per real session</span>
+                                </div>
+                                <label className="relative inline-flex items-center cursor-pointer">
+                                  <input type="checkbox" className="sr-only peer"
+                                    checked={vs.scalpMode?.enabled ?? false}
+                                    onChange={e => updateVS({ scalpMode: { enabled: e.target.checked, maxRealWins: vs.scalpMode?.maxRealWins ?? 1, maxRealLosses: vs.scalpMode?.maxRealLosses ?? 1 } })} />
+                                  <div className="w-7 h-3.5 bg-slate-700 peer-checked:bg-purple-600 rounded-full transition-colors" />
+                                  <div className="absolute left-0.5 top-0.5 w-2.5 h-2.5 bg-white rounded-full transition-transform peer-checked:translate-x-3.5" />
+                                </label>
+                              </div>
+                              {vs.scalpMode?.enabled && (
+                                <>
+                                  <p className="text-[8px] text-gray-400">
+                                    <span className="text-red-400 font-bold">Loss-start:</span> waits 1 win → virtual. &nbsp;
+                                    <span className="text-green-400 font-bold">Win-start:</span> {(vs.scalpMode?.onLossAfterWin || 'recover_1win') === 'recover_1win' ? 'loss recovers on 1 win → virtual' : 'exits immediately on loss'}.
+                                  </p>
+                                  <div className="flex flex-wrap items-center gap-1.5 text-[9px] text-gray-300">
+                                    <span>Max Wins:</span>
+                                    <input type="number" min={1} max={99}
+                                      value={vs.scalpMode?.maxRealWins ?? 1}
+                                      onChange={e => updateVS({ scalpMode: { ...vs.scalpMode!, maxRealWins: Math.max(1, +e.target.value || 1) } })}
+                                      className="w-8 bg-slate-900 border border-white/10 rounded px-1 py-0.5 text-center text-white text-[9px]"
+                                      style={{ background: '#0f172a', color: '#fff' }} />
+                                    <span>Max Losses:</span>
+                                    <input type="number" min={1} max={99}
+                                      value={vs.scalpMode?.maxRealLosses ?? 1}
+                                      onChange={e => updateVS({ scalpMode: { ...vs.scalpMode!, maxRealLosses: Math.max(1, +e.target.value || 1) } })}
+                                      className="w-8 bg-slate-900 border border-white/10 rounded px-1 py-0.5 text-center text-white text-[9px]"
+                                      style={{ background: '#0f172a', color: '#fff' }} />
+                                  </div>
+                                  <div className="flex flex-col gap-1 text-[9px] pt-1 border-t border-purple-500/20">
+                                    <span className="text-gray-400 font-semibold">On Loss After Win:</span>
+                                    <div className="flex gap-1.5">
+                                      <button type="button"
+                                        onClick={() => updateVS({ scalpMode: { ...vs.scalpMode!, onLossAfterWin: 'recover_1win' } })}
+                                        className={`flex-1 px-1.5 py-1 rounded text-[8px] font-bold text-center border transition-all ${
+                                          (vs.scalpMode?.onLossAfterWin || 'recover_1win') === 'recover_1win'
+                                            ? 'bg-purple-600 text-white border-purple-400'
+                                            : 'bg-slate-900/60 text-gray-400 border-white/10 hover:text-white'
+                                        }`}>
+                                        🛡️ Recover 1 Win then Virtual
+                                      </button>
+                                      <button type="button"
+                                        onClick={() => updateVS({ scalpMode: { ...vs.scalpMode!, onLossAfterWin: 'exit_immediate' } })}
+                                        className={`flex-1 px-1.5 py-1 rounded text-[8px] font-bold text-center border transition-all ${
+                                          vs.scalpMode?.onLossAfterWin === 'exit_immediate'
+                                            ? 'bg-rose-600 text-white border-rose-400'
+                                            : 'bg-slate-900/60 text-gray-400 border-white/10 hover:text-white'
+                                        }`}>
+                                        ⚡ Exit Immediately on Loss
+                                      </button>
+                                    </div>
+                                  </div>
+                                  {vs._phase === 'real' && (
+                                    <div className="bg-purple-500/12 rounded px-2 py-1 text-[9px] text-purple-200 flex gap-2.5">
+                                      <span>Start: <b>{vs._scalpFirstTrade ?? 'pending'}</b></span>
+                                      <span>Wins: <b className="text-green-400">{vs._scalpRealWins ?? 0}</b></span>
+                                      <span>Losses: <b className="text-red-400">{vs._scalpRealLosses ?? 0}</b></span>
+                                    </div>
+                                  )}
+                                </>
+                              )}
                             </div>
                           </div>
                         </div>
