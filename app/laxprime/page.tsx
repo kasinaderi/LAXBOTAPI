@@ -3955,12 +3955,16 @@ export default function LaxPrimePage() {
                   const isLockMode1 = Boolean(continuousLock?.enabled && continuousLock?.mode === 'no_recheck');
 
                   const updateVS = (patch: Partial<typeof vs>) => {
-                    const nextVS = { ...vs, ...patch };
-                    setAdaptiveSwitch({
-                      ...adaptiveSwitch,
-                      // If VS is being enabled, also enable the outer adaptive switch
-                      enabled: nextVS.enabled ? true : adaptiveSwitch.enabled,
-                      virtualSwitcher: nextVS,
+                    setAdaptiveSwitch((prev: any) => {
+                      const curAdaptive = prev || adaptiveSwitch;
+                      const curVS = curAdaptive.virtualSwitcher || vs;
+                      const nextVS = { ...curVS, ...patch };
+                      return {
+                        ...curAdaptive,
+                        // If VS is being enabled, also enable the outer adaptive switch
+                        enabled: nextVS.enabled ? true : curAdaptive.enabled,
+                        virtualSwitcher: nextVS,
+                      };
                     });
                   };
                   const updateVirtContract = (patch: Partial<typeof vs.virtualContract>) => {
@@ -3980,6 +3984,43 @@ export default function LaxPrimePage() {
                       ? { ...patch, contractType: normalizeContractType(patch.contractType) }
                       : patch;
                     updateVS({ onVirtualLosses: { ...vs.onVirtualLosses, ...normPatch } });
+                  };
+                  const updateContractA = (patch: { contractType?: string; barrier?: number }) => {
+                    const normType = patch.contractType ? normalizeContractType(patch.contractType) : undefined;
+                    const curType = vs.onVirtualWins?.contractType || 'DIGITUNDER';
+                    const effectiveType = normType || curType;
+                    const needsBar = needsBarrier(effectiveType);
+                    const curBarrier = vs.onVirtualWins?.barrier ?? 4;
+                    const effectiveBarrier = patch.barrier !== undefined ? patch.barrier : curBarrier;
+
+                    updateVS({
+                      onVirtualWins: {
+                        ...vs.onVirtualWins,
+                        ...(normType ? { contractType: normType } : {}),
+                        ...(needsBar ? { barrier: effectiveBarrier } : { barrier: undefined }),
+                      },
+                      virtualContract: {
+                        ...vs.virtualContract,
+                        contractType: effectiveType,
+                        barrier: needsBar ? effectiveBarrier : undefined,
+                      },
+                    });
+                  };
+                  const updateContractB = (patch: { contractType?: string; barrier?: number }) => {
+                    const normType = patch.contractType ? normalizeContractType(patch.contractType) : undefined;
+                    const curType = vs.onVirtualLosses?.contractType || 'DIGITOVER';
+                    const effectiveType = normType || curType;
+                    const needsBar = needsBarrier(effectiveType);
+                    const curBarrier = vs.onVirtualLosses?.barrier ?? 5;
+                    const effectiveBarrier = patch.barrier !== undefined ? patch.barrier : curBarrier;
+
+                    updateVS({
+                      onVirtualLosses: {
+                        ...vs.onVirtualLosses,
+                        ...(normType ? { contractType: normType } : {}),
+                        ...(needsBar ? { barrier: effectiveBarrier } : { barrier: undefined }),
+                      },
+                    });
                   };
                   const updateReturnRule = (patch: Partial<typeof vs.returnToVirtual>) => {
                     const currentRule = {
@@ -4097,10 +4138,7 @@ export default function LaxPrimePage() {
                                 <span style={{ fontSize: '9px', color: '#4ade80', fontWeight: 'bold', minWidth: '75px' }}>Contract A:</span>
                                 <select className="lp-sel" style={{ height: '24px', fontSize: '10px', flex: 1, minWidth: '110px' }}
                                   value={vs.onVirtualWins?.contractType || 'DIGITUNDER'}
-                                  onChange={e => {
-                                    updateWinRule({ contractType: e.target.value });
-                                    updateVirtContract({ contractType: e.target.value });
-                                  }}>
+                                  onChange={e => updateContractA({ contractType: e.target.value })}>
                                   {TRADE_OPTIONS.map(opt => <option key={opt.value} value={opt.value}>{opt.label}</option>)}
                                 </select>
                                 {winNeedsBarrier && (
@@ -4109,11 +4147,7 @@ export default function LaxPrimePage() {
                                     <input className="lp-num" type="number" min={0} max={9}
                                       value={vs.onVirtualWins?.barrier ?? 4}
                                       style={{ width: '32px', height: '24px', fontSize: '11px', textAlign: 'center' }}
-                                      onChange={e => {
-                                        const b = Math.min(9, Math.max(0, +e.target.value || 0));
-                                        updateWinRule({ barrier: b });
-                                        updateVirtContract({ barrier: b });
-                                      }} />
+                                      onChange={e => updateContractA({ barrier: Math.min(9, Math.max(0, +e.target.value || 0)) })} />
                                   </div>
                                 )}
                               </div>
@@ -4123,7 +4157,7 @@ export default function LaxPrimePage() {
                                 <span style={{ fontSize: '9px', color: '#f87171', fontWeight: 'bold', minWidth: '75px' }}>Contract B:</span>
                                 <select className="lp-sel" style={{ height: '24px', fontSize: '10px', flex: 1, minWidth: '110px' }}
                                   value={vs.onVirtualLosses?.contractType || 'DIGITOVER'}
-                                  onChange={e => updateLossRule({ contractType: e.target.value })}>
+                                  onChange={e => updateContractB({ contractType: e.target.value })}>
                                   {TRADE_OPTIONS.map(opt => <option key={opt.value} value={opt.value}>{opt.label}</option>)}
                                 </select>
                                 {lossNeedsBarrier && (
@@ -4132,7 +4166,7 @@ export default function LaxPrimePage() {
                                     <input className="lp-num" type="number" min={0} max={9}
                                       value={vs.onVirtualLosses?.barrier ?? 5}
                                       style={{ width: '32px', height: '24px', fontSize: '11px', textAlign: 'center' }}
-                                      onChange={e => updateLossRule({ barrier: Math.min(9, Math.max(0, +e.target.value || 0)) })} />
+                                      onChange={e => updateContractB({ barrier: Math.min(9, Math.max(0, +e.target.value || 0)) })} />
                                   </div>
                                 )}
                               </div>
@@ -4221,10 +4255,12 @@ export default function LaxPrimePage() {
                                       style={{ width: '34px', height: '22px', fontSize: '11px', textAlign: 'center', opacity: isLockMode1 ? 0.5 : 1, color: '#a78bfa', fontWeight: 'bold' }}
                                       onChange={e => {
                                         const t = Math.max(1, +e.target.value || 1);
-                                        updateEvalWinningSide({ ticks: t });
-                                        updateWinRule({ ticks: t });
-                                        updateLossRule({ ticks: t });
-                                        updateVirtContract({ ticks: t });
+                                        updateVS({
+                                          evalWinningSide: { ...vs.evalWinningSide, enabled: !!vs.evalWinningSide?.enabled, sampleTrades: vs.evalWinningSide?.sampleTrades || 10, ticks: t },
+                                          onVirtualWins: { ...vs.onVirtualWins, ticks: t },
+                                          onVirtualLosses: { ...vs.onVirtualLosses, ticks: t },
+                                          virtualContract: { ...vs.virtualContract, ticks: t },
+                                        });
                                       }} />
                                     <span style={{ fontSize: '9px', color: 'rgba(255,255,255,0.4)' }}>tick(s)</span>
                                   </div>

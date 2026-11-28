@@ -2640,7 +2640,8 @@ export function MiniLaxPrimeModal({
 
                   const updateVS = (patch: Partial<typeof vs>) => {
                     setAdaptiveSwitch(prev => {
-                      const nextVS = { ...vs, ...patch };
+                      const curVS = prev.virtualSwitcher || vs;
+                      const nextVS = { ...curVS, ...patch };
                       return {
                         ...prev,
                         enabled: nextVS.enabled ? true : prev.enabled,
@@ -2659,6 +2660,43 @@ export function MiniLaxPrimeModal({
                   const updateLossRule = (patch: Partial<typeof vs.onVirtualLosses>) => {
                     const normPatch = patch.contractType ? { ...patch, contractType: normalizeContractType(patch.contractType) } : patch;
                     updateVS({ onVirtualLosses: { ...vs.onVirtualLosses, ...normPatch } as typeof vs.onVirtualLosses });
+                  };
+                  const updateContractA = (patch: { contractType?: string; barrier?: number }) => {
+                    const normType = patch.contractType ? normalizeContractType(patch.contractType) : undefined;
+                    const curType = vs.onVirtualWins?.contractType || 'DIGITUNDER';
+                    const effectiveType = normType || curType;
+                    const needsBar = needsBarrier(effectiveType);
+                    const curBarrier = vs.onVirtualWins?.barrier ?? 4;
+                    const effectiveBarrier = patch.barrier !== undefined ? patch.barrier : curBarrier;
+
+                    updateVS({
+                      onVirtualWins: {
+                        ...vs.onVirtualWins,
+                        ...(normType ? { contractType: normType } : {}),
+                        ...(needsBar ? { barrier: effectiveBarrier } : { barrier: undefined }),
+                      } as typeof vs.onVirtualWins,
+                      virtualContract: {
+                        ...vs.virtualContract,
+                        contractType: effectiveType,
+                        barrier: needsBar ? effectiveBarrier : undefined,
+                      },
+                    });
+                  };
+                  const updateContractB = (patch: { contractType?: string; barrier?: number }) => {
+                    const normType = patch.contractType ? normalizeContractType(patch.contractType) : undefined;
+                    const curType = vs.onVirtualLosses?.contractType || 'DIGITOVER';
+                    const effectiveType = normType || curType;
+                    const needsBar = needsBarrier(effectiveType);
+                    const curBarrier = vs.onVirtualLosses?.barrier ?? 5;
+                    const effectiveBarrier = patch.barrier !== undefined ? patch.barrier : curBarrier;
+
+                    updateVS({
+                      onVirtualLosses: {
+                        ...vs.onVirtualLosses,
+                        ...(normType ? { contractType: normType } : {}),
+                        ...(needsBar ? { barrier: effectiveBarrier } : { barrier: undefined }),
+                      } as typeof vs.onVirtualLosses,
+                    });
                   };
                   const updateReturnRule = (patch: Partial<typeof vs.returnToVirtual>) => {
                     const currentRule = {
@@ -2742,10 +2780,7 @@ export function MiniLaxPrimeModal({
                               <div className="flex flex-wrap items-center gap-1.5 text-[9px]">
                                 <span className="text-emerald-400 font-bold min-w-[70px]">Contract A:</span>
                                 <select value={vs.onVirtualWins?.contractType || 'DIGITUNDER'}
-                                  onChange={e => {
-                                    updateWinRule({ contractType: e.target.value });
-                                    updateVirtContract({ contractType: e.target.value });
-                                  }}
+                                  onChange={e => updateContractA({ contractType: e.target.value })}
                                   className="flex-1 bg-slate-900 border border-white/10 rounded px-1.5 py-0.5 text-white text-[9px]"
                                   style={{ background: '#0f172a', color: '#fff' }}>
                                   {TRADE_OPTIONS.map(opt => <option key={opt.value} value={opt.value} style={{ background: '#0f172a' }}>{opt.label}</option>)}
@@ -2755,11 +2790,7 @@ export function MiniLaxPrimeModal({
                                     <span className="text-gray-400">Bar:</span>
                                     <input type="number" min={0} max={9}
                                       value={vs.onVirtualWins?.barrier ?? 4}
-                                      onChange={e => {
-                                        const b = Math.min(9, Math.max(0, +e.target.value || 0));
-                                        updateWinRule({ barrier: b });
-                                        updateVirtContract({ barrier: b });
-                                      }}
+                                      onChange={e => updateContractA({ barrier: Math.min(9, Math.max(0, +e.target.value || 0)) })}
                                       className="w-8 bg-slate-900 border border-white/10 rounded px-1 py-0.5 text-center text-white text-[9px]"
                                       style={{ background: '#0f172a', color: '#fff' }} />
                                   </div>
@@ -2769,7 +2800,7 @@ export function MiniLaxPrimeModal({
                               <div className="flex flex-wrap items-center gap-1.5 text-[9px]">
                                 <span className="text-rose-400 font-bold min-w-[70px]">Contract B:</span>
                                 <select value={vs.onVirtualLosses?.contractType || 'DIGITOVER'}
-                                  onChange={e => updateLossRule({ contractType: e.target.value })}
+                                  onChange={e => updateContractB({ contractType: e.target.value })}
                                   className="flex-1 bg-slate-900 border border-white/10 rounded px-1.5 py-0.5 text-white text-[9px]"
                                   style={{ background: '#0f172a', color: '#fff' }}>
                                   {TRADE_OPTIONS.map(opt => <option key={opt.value} value={opt.value} style={{ background: '#0f172a' }}>{opt.label}</option>)}
@@ -2779,7 +2810,7 @@ export function MiniLaxPrimeModal({
                                     <span className="text-gray-400">Bar:</span>
                                     <input type="number" min={0} max={9}
                                       value={vs.onVirtualLosses?.barrier ?? 5}
-                                      onChange={e => updateLossRule({ barrier: Math.min(9, Math.max(0, +e.target.value || 0)) })}
+                                      onChange={e => updateContractB({ barrier: Math.min(9, Math.max(0, +e.target.value || 0)) })}
                                       className="w-8 bg-slate-900 border border-white/10 rounded px-1 py-0.5 text-center text-white text-[9px]"
                                       style={{ background: '#0f172a', color: '#fff' }} />
                                   </div>
@@ -2856,10 +2887,12 @@ export function MiniLaxPrimeModal({
                                       disabled={isLockMode1}
                                       onChange={e => {
                                         const t = Math.max(1, +e.target.value || 1);
-                                        updateEvalWinningSide({ ticks: t });
-                                        updateWinRule({ ticks: t });
-                                        updateLossRule({ ticks: t });
-                                        updateVirtContract({ ticks: t });
+                                        updateVS({
+                                          evalWinningSide: { ...vs.evalWinningSide, enabled: !!vs.evalWinningSide?.enabled, sampleTrades: vs.evalWinningSide?.sampleTrades || 10, ticks: t },
+                                          onVirtualWins: { ...vs.onVirtualWins, ticks: t },
+                                          onVirtualLosses: { ...vs.onVirtualLosses, ticks: t },
+                                          virtualContract: { ...vs.virtualContract, ticks: t },
+                                        });
                                       }}
                                       className="w-9 bg-slate-900 border border-purple-500/30 rounded px-1 py-0.5 text-center text-purple-300 font-bold text-[9px]"
                                       style={{ background: '#0f172a', color: '#d8b4fe' }} />

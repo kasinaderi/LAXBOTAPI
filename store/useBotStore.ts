@@ -413,11 +413,12 @@ export function createStrategy(_index: number): Strategy {
 }
 
 export function needsBarrier(contractType: string): boolean {
+  const norm = normalizeContractType(contractType);
   return (
-    contractType === 'DIGITOVER'  ||
-    contractType === 'DIGITUNDER' ||
-    contractType === 'DIGITMATCH' ||
-    contractType === 'DIGITDIFF'
+    norm === 'DIGITOVER'  ||
+    norm === 'DIGITUNDER' ||
+    norm === 'DIGITMATCH' ||
+    norm === 'DIGITDIFF'
   );
 }
 
@@ -2313,7 +2314,7 @@ interface BotStoreState {
   setSelectedMarkets: (m: string[] | ((p: string[]) => string[])) => void;
   setTheme:           (theme: 'dark' | 'light') => void;
   setCrossMarketDelay: (v: string) => void;
-  setAdaptiveSwitch:  (v: AdaptiveSwitch) => void;
+  setAdaptiveSwitch:  (v: AdaptiveSwitch | ((p: AdaptiveSwitch) => AdaptiveSwitch)) => void;
   setContinuousLock:  (v: ContinuousLockConfig) => void;
 
   // ── Bot controls ───────────────────────────────────────────────────────────
@@ -2412,7 +2413,9 @@ export const useBotStore = create<BotStoreState>()(
       })),
       setTheme:           (theme) => set({ theme }),
       setCrossMarketDelay: (v) => set({ crossMarketDelay: v }),
-      setAdaptiveSwitch:  (v) => set({ adaptiveSwitch: v }),
+      setAdaptiveSwitch:  (v) => set(state => ({
+        adaptiveSwitch: typeof v === 'function' ? v(state.adaptiveSwitch) : v,
+      })),
       setContinuousLock:  (v) => set({ continuousLock: v }),
 
       addLog: (log) => {
