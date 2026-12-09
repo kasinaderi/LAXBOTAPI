@@ -66,6 +66,8 @@ const PATTERN_TOKENS = [
   { value: 'LE', label: 'LE', title: 'Least Even (1000t least frequent even)' },
   { value: 'HO', label: 'HO', title: 'Highest Odd (1000t most frequent odd)' },
   { value: 'LO', label: 'LO', title: 'Least Odd (1000t least frequent odd)' },
+  { value: 'HD', label: 'HD', title: 'Highest Digit (1000t most frequent digit 0-9)' },
+  { value: 'LD', label: 'LD', title: 'Least Digit (1000t least frequent digit 0-9)' },
 ];
 
 const PATTERN_RETRIGGER = [
@@ -198,6 +200,8 @@ function getTokenBgColor(token: string): string {
     case 'LE': return '#0284c7'; // Sky/Cyan (Least Even)
     case 'HO': return '#f59e0b'; // Amber (Highest Odd)
     case 'LO': return '#db2777'; // Pink (Least Odd)
+    case 'HD': return '#4f46e5'; // Indigo (Highest Digit)
+    case 'LD': return '#65a30d'; // Lime (Least Digit)
     default: return '#475569';  // Gray
   }
 }
@@ -523,6 +527,8 @@ function AdvancedPatternBuilder({ cond, onChange }: {
                         <option value="LE" title="Least Even in 1000 ticks">LE</option>
                         <option value="HO" title="Highest Odd in 1000 ticks">HO</option>
                         <option value="LO" title="Least Odd in 1000 ticks">LO</option>
+                        <option value="HD" title="Highest Digit (0-9) in 1000 ticks">HD</option>
+                        <option value="LD" title="Least Digit (0-9) in 1000 ticks">LD</option>
                       </select>
 
                       {/* Barrier Select (0-9) inside badge */}
@@ -916,6 +922,8 @@ function VirtualPatternBuilder({
                           <option value="LE" title="Least Even in 1000 ticks">LE</option>
                           <option value="HO" title="Highest Odd in 1000 ticks">HO</option>
                           <option value="LO" title="Least Odd in 1000 ticks">LO</option>
+                          <option value="HD" title="Highest Digit (0-9) in 1000 ticks">HD</option>
+                          <option value="LD" title="Least Digit (0-9) in 1000 ticks">LD</option>
                         </select>
 
                         {bNeedsBarrier && (

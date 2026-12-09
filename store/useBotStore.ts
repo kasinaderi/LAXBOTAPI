@@ -496,6 +496,8 @@ function compare(a: number, op: string, b: number): boolean {
  * - LE: Least Even digit in 1000 ticks (least frequent even digit)
  * - HO: Highest Odd digit in 1000 ticks (most frequent odd digit)
  * - LO: Least Odd digit in 1000 ticks (least frequent odd digit)
+ * - HD: Highest Digit in 1000 ticks (most frequent digit 0-9, no parity bias)
+ * - LD: Least Digit in 1000 ticks (least frequent digit 0-9, no parity bias)
  */
 export function match1000FreqToken(token: string, d: number, digits: number[], idx: number, symbol?: string): boolean {
   if (idx < 0 || idx >= digits.length) return false;
@@ -568,6 +570,30 @@ export function match1000FreqToken(token: string, d: number, digits: number[], i
     return (maxFreq > 0 && d === hoDigit);
   }
 
+  if (token === 'LD') {
+    let minFreq = Infinity;
+    let ldDigit = -1;
+    for (let dig = 0; dig <= 9; dig++) {
+      if (freq[dig] < minFreq) {
+        minFreq = freq[dig];
+        ldDigit = dig;
+      }
+    }
+    return (d === ldDigit);
+  }
+
+  if (token === 'HD') {
+    let maxFreq = -1;
+    let hdDigit = -1;
+    for (let dig = 9; dig >= 0; dig--) {
+      if (freq[dig] > maxFreq) {
+        maxFreq = freq[dig];
+        hdDigit = dig;
+      }
+    }
+    return (maxFreq > 0 && d === hdDigit);
+  }
+
   return false;
 }
 
@@ -591,6 +617,8 @@ function matchPatternToken(token: string, digits: number[], quotes: number[], id
     case 'LE': return match1000FreqToken('LE', d, digits, idx, symbol);
     case 'HO': return match1000FreqToken('HO', d, digits, idx, symbol);
     case 'LO': return match1000FreqToken('LO', d, digits, idx, symbol);
+    case 'HD': return match1000FreqToken('HD', d, digits, idx, symbol);
+    case 'LD': return match1000FreqToken('LD', d, digits, idx, symbol);
     default:   return false;
   }
 }
@@ -626,6 +654,8 @@ function matchTrigger(
     case 'LE': return match1000FreqToken('LE', d, digits, idx, symbol);
     case 'HO': return match1000FreqToken('HO', d, digits, idx, symbol);
     case 'LO': return match1000FreqToken('LO', d, digits, idx, symbol);
+    case 'HD': return match1000FreqToken('HD', d, digits, idx, symbol);
+    case 'LD': return match1000FreqToken('LD', d, digits, idx, symbol);
     default:   return false;
   }
 }

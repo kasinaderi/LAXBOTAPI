@@ -170,6 +170,8 @@ function getTokenBgColor(token: string): string {
     case 'LE': return '#0284c7'; // Sky (Least Even)
     case 'HO': return '#f59e0b'; // Amber (Highest Odd)
     case 'LO': return '#db2777'; // Pink (Least Odd)
+    case 'HD': return '#4f46e5'; // Indigo (Highest Digit)
+    case 'LD': return '#65a30d'; // Lime (Least Digit)
     default: return '#475569';
   }
 }
@@ -452,6 +454,8 @@ function AdvancedPatternBuilder({ cond, onChange }: {
                             <option value="LE" style={{ background: '#0f172a', color: '#fff' }} title="Least Even in 1000 ticks">LE</option>
                             <option value="HO" style={{ background: '#0f172a', color: '#fff' }} title="Highest Odd in 1000 ticks">HO</option>
                             <option value="LO" style={{ background: '#0f172a', color: '#fff' }} title="Least Odd in 1000 ticks">LO</option>
+                            <option value="HD" style={{ background: '#0f172a', color: '#fff' }} title="Highest Digit (0-9) in 1000 ticks">HD</option>
+                            <option value="LD" style={{ background: '#0f172a', color: '#fff' }} title="Least Digit (0-9) in 1000 ticks">LD</option>
                           </select>
 
                           {bNeedsBarrier && (
@@ -830,6 +834,8 @@ function MiniVirtualPatternBuilder({
                           <option value="LE" style={{ background: '#0f172a', color: '#fff' }} title="Least Even in 1000 ticks">LE</option>
                           <option value="HO" style={{ background: '#0f172a', color: '#fff' }} title="Highest Odd in 1000 ticks">HO</option>
                           <option value="LO" style={{ background: '#0f172a', color: '#fff' }} title="Least Odd in 1000 ticks">LO</option>
+                          <option value="HD" style={{ background: '#0f172a', color: '#fff' }} title="Highest Digit (0-9) in 1000 ticks">HD</option>
+                          <option value="LD" style={{ background: '#0f172a', color: '#fff' }} title="Least Digit (0-9) in 1000 ticks">LD</option>
                         </select>
 
                         {bNeedsBarrier && (

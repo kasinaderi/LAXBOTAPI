@@ -65,7 +65,7 @@ type ContractTypeKey =
 
 type TriggerMode = 'sequential' | 'simultaneous';
 type ContinuousMode = 'after_first' | 'continuous_check';
-type PatternBoxType = 'E' | 'O' | 'D' | 'M' | 'V' | 'U' | 'SE' | 'SO' | 'HE' | 'LE' | 'HO' | 'LO';
+type PatternBoxType = 'E' | 'O' | 'D' | 'M' | 'V' | 'U' | 'SE' | 'SO' | 'HE' | 'LE' | 'HO' | 'LO' | 'HD' | 'LD';
 
 interface PipelineStep {
     id: string;
@@ -118,12 +118,13 @@ const CONTRACT_OPTIONS = [
     { value: 'DIGITUNDER',  label: 'Under' },
 ];
 
-const PATTERN_ALL_TYPES: PatternBoxType[] = ['E', 'O', 'D', 'M', 'V', 'U', 'SE', 'SO', 'HE', 'LE', 'HO', 'LO'];
+const PATTERN_ALL_TYPES: PatternBoxType[] = ['E', 'O', 'D', 'M', 'V', 'U', 'SE', 'SO', 'HE', 'LE', 'HO', 'LO', 'HD', 'LD'];
 
 const PATTERN_LABELS: Record<PatternBoxType, string> = {
     E: 'Even', O: 'Odd', D: 'Differs', M: 'Matches',
     V: 'Over', U: 'Under', SE: 'Same Even', SO: 'Same Odd',
     HE: 'Highest Even', LE: 'Least Even', HO: 'Highest Odd', LO: 'Least Odd',
+    HD: 'Highest Digit', LD: 'Least Digit',
 };
 
 const PATTERN_BG: Record<PatternBoxType, string> = {
@@ -139,12 +140,15 @@ const PATTERN_BG: Record<PatternBoxType, string> = {
     LE: 'bg-sky-500 shadow-sky-500/30',
     HO: 'bg-amber-400 shadow-amber-400/30',
     LO: 'bg-pink-400 shadow-pink-400/30',
+    HD: 'bg-indigo-600 shadow-indigo-600/30',
+    LD: 'bg-lime-600 shadow-lime-600/30',
 };
 
 const PATTERN_DOT: Record<PatternBoxType, string> = {
     E: 'bg-teal-400', O: 'bg-rose-400', D: 'bg-indigo-400', M: 'bg-amber-400',
     V: 'bg-emerald-400', U: 'bg-purple-400', SE: 'bg-cyan-400', SO: 'bg-pink-400',
     HE: 'bg-emerald-300', LE: 'bg-sky-400', HO: 'bg-amber-300', LO: 'bg-pink-300',
+    HD: 'bg-indigo-400', LD: 'bg-lime-400',
 };
 
 const TARGET_MARKETS = [

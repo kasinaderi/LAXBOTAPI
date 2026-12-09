@@ -94,6 +94,8 @@ export function evaluateEntryDigitStateful(
  * - LE: Least Even digit in 1000 ticks (least frequent even digit)
  * - HO: Highest Odd digit in 1000 ticks (most frequent odd digit)
  * - LO: Least Odd digit in 1000 ticks (least frequent odd digit)
+ * - HD: Highest Digit in 1000 ticks (most frequent digit 0-9, no parity bias)
+ * - LD: Least Digit in 1000 ticks (least frequent digit 0-9, no parity bias)
  */
 export function match1000FreqToken(token: string, d: number, digits: number[], idx: number, symbol?: string): boolean {
     if (idx < 0 || idx >= digits.length) return false;
@@ -182,6 +184,38 @@ export function match1000FreqToken(token: string, d: number, digits: number[], i
         return matched;
     }
 
+    if (token === 'LD') {
+        let minFreq = Infinity;
+        let ldDigit = -1;
+        for (let dig = 0; dig <= 9; dig++) {
+            if (freq[dig] < minFreq) {
+                minFreq = freq[dig];
+                ldDigit = dig;
+            }
+        }
+        const matched = (d === ldDigit);
+        if (matched) {
+            console.log(`[1000FreqToken LD] Market: ${symbol || "unknown"} | Digit: ${d} | LD: ${ldDigit} (${minFreq}/${windowDigits.length}t) | Freq: [${freq.join(',')}]`);
+        }
+        return matched;
+    }
+
+    if (token === 'HD') {
+        let maxFreq = -1;
+        let hdDigit = -1;
+        for (let dig = 9; dig >= 0; dig--) {
+            if (freq[dig] > maxFreq) {
+                maxFreq = freq[dig];
+                hdDigit = dig;
+            }
+        }
+        const matched = (maxFreq > 0 && d === hdDigit);
+        if (matched) {
+            console.log(`[1000FreqToken HD] Market: ${symbol || "unknown"} | Digit: ${d} | HD: ${hdDigit} (${maxFreq}/${windowDigits.length}t) | Freq: [${freq.join(',')}]`);
+        }
+        return matched;
+    }
+
     return false;
 }
 
@@ -252,7 +286,9 @@ export function evaluateDigitPatternTrigger(ticks: number[], config: DigitPatter
             case 'HE':
             case 'LE':
             case 'HO':
-            case 'LO': {
+            case 'LO':
+            case 'HD':
+            case 'LD': {
                 const tickIdx = ticks.length - config.pattern.length + i;
                 stepRes = match1000FreqToken(step, digit, ticks, tickIdx);
                 break;

@@ -20,6 +20,8 @@ const PATTERN_TYPES = [
     { value: 'LE', label: 'LE=Least Even', color: 'bg-sky-500/20 text-sky-400 border-sky-500/30' },
     { value: 'HO', label: 'HO=Highest Odd', color: 'bg-amber-500/20 text-amber-400 border-amber-500/30' },
     { value: 'LO', label: 'LO=Least Odd', color: 'bg-pink-500/20 text-pink-400 border-pink-500/30' },
+    { value: 'HD', label: 'HD=Highest Digit', color: 'bg-indigo-500/20 text-indigo-400 border-indigo-500/30' },
+    { value: 'LD', label: 'LD=Least Digit', color: 'bg-lime-500/20 text-lime-400 border-lime-500/30' },
 ];
 
 const PATTERN_COLORS: Record<string, string> = {
@@ -35,6 +37,8 @@ const PATTERN_COLORS: Record<string, string> = {
     LE: 'bg-sky-500',
     HO: 'bg-amber-400',
     LO: 'bg-pink-400',
+    HD: 'bg-indigo-600',
+    LD: 'bg-lime-600',
 };
 
 export function DigitPattern() {
@@ -66,7 +70,7 @@ export function DigitPattern() {
     };
 
     const cycleStep = (index: number) => {
-        const types = ['E', 'O', 'D', 'M', 'V', 'U', 'SE', 'SO', 'HE', 'LE', 'HO', 'LO'];
+        const types = ['E', 'O', 'D', 'M', 'V', 'U', 'SE', 'SO', 'HE', 'LE', 'HO', 'LO', 'HD', 'LD'];
         const current = config.pattern[index];
         const next = types[(types.indexOf(current) + 1) % types.length] as PatternStep;
         const newPattern = [...config.pattern];
@@ -294,7 +298,7 @@ export function DigitPattern() {
                         Detect pattern: {config.pattern.map((s, i) => (
                             <span key={i}>
                                 <span className={s === 'M' ? 'text-green-400' : s === 'D' ? 'text-red-400' : 'text-teal-400'}>
-                                    {s === 'E' ? 'Even' : s === 'O' ? 'Odd' : s === 'D' ? 'Differs' : s === 'M' ? 'Matches' : s === 'V' ? 'Over' : s === 'U' ? 'Under' : s === 'SE' ? 'SameEven' : s === 'SO' ? 'SameOdd' : s === 'HE' ? 'HiEven' : s === 'LE' ? 'LoEven' : s === 'HO' ? 'HiOdd' : s === 'LO' ? 'LoOdd' : s}
+                                    {s === 'E' ? 'Even' : s === 'O' ? 'Odd' : s === 'D' ? 'Differs' : s === 'M' ? 'Matches' : s === 'V' ? 'Over' : s === 'U' ? 'Under' : s === 'SE' ? 'SameEven' : s === 'SO' ? 'SameOdd' : s === 'HE' ? 'HiEven' : s === 'LE' ? 'LoEven' : s === 'HO' ? 'HiOdd' : s === 'LO' ? 'LoOdd' : s === 'HD' ? 'HiDigit' : s === 'LD' ? 'LoDigit' : s}
                                 </span>
                                 {i < config.pattern.length - 1 && ' → '}
                             </span>
